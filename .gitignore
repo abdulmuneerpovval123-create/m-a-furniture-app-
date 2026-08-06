@@ -1,0 +1,32 @@
+# Dependencies / local installs
+node_modules/
+.npm/
+.pnpm-store/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+.idea/
+.vscode/
+*.code-workspace
+
+# Env / secrets (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs & caches
+*.log
+npm-debug.log*
+.cache/
+.parcel-cache/
+dist/
+build/
+.netlify/
+
+# Local canvas / agent sidecars (optional)
+*.canvas.data.json

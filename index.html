@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>M A FURNITURE — Stock, Product Master &amp; Cut Optimizer</title>
+  <meta name="description" content="Stock control, Product Master, Bill of Materials, variants, and sheet cutting for M A FURNITURE." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1 class="brand-name">M A FURNITURE</h1>
+          <p class="brand-tag">Stock · Product Master · BOM · Cut Optimizer</p>
+        </div>
+      </div>
+      <nav class="top-nav" aria-label="Primary">
+        <button type="button" class="nav-btn active" data-view="planner">Cut Planner</button>
+        <button type="button" class="nav-btn" data-view="library">Layouts</button>
+        <button type="button" class="nav-btn" data-view="master">Product Master</button>
+      </nav>
+      <div class="top-actions">
+        <span id="cloud-status" class="cloud-badge" data-state="local">Local only</span>
+        <button type="button" id="btn-print" class="btn btn-ghost" title="Print layout">Print</button>
+        <button type="button" id="btn-save" class="btn btn-primary">Save layout</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- PLANNER -->
+      <section id="view-planner" class="view active">
+        <aside class="panel inputs-panel">
+          <div class="panel-section">
+            <h2 class="section-title">Sheet stock</h2>
+            <div class="field-row">
+              <label class="field">
+                <span>Width</span>
+                <input type="number" id="sheet-w" value="96" min="1" step="0.01" />
+              </label>
+              <label class="field">
+                <span>Height</span>
+                <input type="number" id="sheet-h" value="48" min="1" step="0.01" />
+              </label>
+              <label class="field">
+                <span>Unit</span>
+                <select id="unit">
+                  <option value="in">inches</option>
+                  <option value="mm">mm</option>
+                  <option value="cm">cm</option>
+                </select>
+              </label>
+            </div>
+            <p class="hint">Default 8×4 ft plywood (96″ × 48″). Change to match your stock.</p>
+            <div class="field-row">
+              <label class="field">
+                <span>Kerf / blade</span>
+                <input type="number" id="kerf" value="0.125" min="0" step="0.001" />
+              </label>
+              <label class="field">
+                <span>Thickness</span>
+                <input type="number" id="thickness" value="0.75" min="0" step="0.01" />
+              </label>
+              <label class="field checkbox-field">
+                <input type="checkbox" id="allow-rotate" checked />
+                <span>Allow rotate</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="panel-section">
+            <div class="section-head">
+              <h2 class="section-title">Parts to cut</h2>
+              <button type="button" id="btn-add-part" class="btn btn-sm">+ Add part</button>
+            </div>
+            <div id="parts-list" class="parts-list"></div>
+            <div class="field-row mt">
+              <label class="field grow">
+                <span>Job / order name</span>
+                <input type="text" id="job-name" placeholder="e.g. Kitchen cabinet set — Order #1042" />
+              </label>
+            </div>
+            <label class="field mt">
+              <span>Notes</span>
+              <textarea id="job-notes" rows="2" placeholder="Material, edge banding, grain direction…"></textarea>
+            </label>
+            <button type="button" id="btn-optimize" class="btn btn-primary btn-block mt">Generate cutting layout</button>
+          </div>
+
+          <div class="panel-section stats-section" id="stats-panel" hidden>
+            <h2 class="section-title">Efficiency</h2>
+            <div class="stats-grid" id="stats-grid"></div>
+          </div>
+        </aside>
+
+        <section class="panel canvas-panel">
+          <div class="canvas-toolbar">
+            <div class="view-mode" role="group" aria-label="Layout view">
+              <button type="button" class="mode-btn active" data-mode="2d">2D plan</button>
+              <button type="button" class="mode-btn" data-mode="3d">3D stack</button>
+            </div>
+            <div class="sheet-tabs" id="sheet-tabs"></div>
+            <div class="legend" id="legend"></div>
+          </div>
+          <div class="canvas-wrap" id="canvas-wrap">
+            <div class="empty-state" id="empty-state">
+              <p class="empty-title">No layout yet</p>
+              <p class="empty-body">Add parts with width, height, and quantity, then generate an optimized cutting plan — or send panels from a product BOM.</p>
+            </div>
+            <svg id="layout-svg" class="layout-svg" hidden></svg>
+            <canvas id="layout-3d" class="layout-3d" hidden></canvas>
+          </div>
+          <div class="leftovers" id="leftovers" hidden>
+            <h2 class="section-title">Reusable leftovers</h2>
+            <p class="hint">Offcut rectangles large enough to reuse. Sorted by area.</p>
+            <div class="leftover-list" id="leftover-list"></div>
+          </div>
+        </section>
+      </section>
+
+      <!-- LIBRARY -->
+      <section id="view-library" class="view">
+        <aside class="panel library-side">
+          <h2 class="section-title">Saved layouts</h2>
+          <label class="field">
+            <span>Search</span>
+            <input type="search" id="library-search" placeholder="Name, notes, part…" />
+          </label>
+          <div id="library-list" class="library-list"></div>
+        </aside>
+        <section class="panel library-detail" id="library-detail">
+          <div class="empty-state">
+            <p class="empty-title">Select a saved layout</p>
+            <p class="empty-body">Search and open a previous order to recall dimensions, view the cutting plan, or print it.</p>
+          </div>
+        </section>
+      </section>
+
+      <!-- PRODUCT MASTER -->
+      <section id="view-master" class="view">
+        <aside class="panel master-side">
+          <div class="master-tabs" role="tablist">
+            <button type="button" class="master-tab active" data-master-tab="products">Products</button>
+            <button type="button" class="master-tab" data-master-tab="materials">Materials</button>
+            <button type="button" class="master-tab" data-master-tab="stock">Stock</button>
+            <button type="button" class="master-tab" data-master-tab="settings">Cloud &amp; Excel</button>
+          </div>
+
+          <div id="master-products-pane">
+            <div class="section-head">
+              <h2 class="section-title">Product master</h2>
+              <button type="button" id="btn-new-product" class="btn btn-sm btn-primary">+ New</button>
+            </div>
+            <label class="field">
+              <span>Search (scales to 1200+ SKUs)</span>
+              <input type="search" id="product-search" placeholder="SKU, name, category…" />
+            </label>
+            <div class="field-row filter-row">
+              <label class="field">
+                <span>Status</span>
+                <select id="product-status-filter">
+                  <option value="">All</option>
+                  <option value="active">Active</option>
+                  <option value="draft">Draft</option>
+                  <option value="discontinued">Discontinued</option>
+                </select>
+              </label>
+              <label class="field checkbox-field">
+                <input type="checkbox" id="product-low-stock" />
+                <span>Low stock</span>
+              </label>
+            </div>
+            <div id="product-list" class="library-list"></div>
+            <div id="product-pager" class="list-pager"></div>
+          </div>
+
+          <div id="master-materials-pane" hidden>
+            <div class="section-head">
+              <h2 class="section-title">Materials</h2>
+              <button type="button" id="btn-new-material" class="btn btn-sm btn-primary">+ New</button>
+            </div>
+            <label class="field">
+              <span>Search</span>
+              <input type="search" id="material-search" placeholder="SKU, name, supplier…" />
+            </label>
+            <label class="field checkbox-field mt">
+              <input type="checkbox" id="material-low-stock" />
+              <span>Low stock only</span>
+            </label>
+            <div id="material-list" class="library-list"></div>
+            <div id="material-pager" class="list-pager"></div>
+          </div>
+
+          <div id="master-stock-pane" hidden>
+            <div class="section-head">
+              <h2 class="section-title">Stock control</h2>
+            </div>
+            <p class="hint">Materials, finished goods, and custom variants. Adjust qty with receive / issue / count.</p>
+            <label class="field">
+              <span>Search stock</span>
+              <input type="search" id="stock-search" placeholder="SKU, name, location…" />
+            </label>
+            <label class="field checkbox-field mt">
+              <input type="checkbox" id="stock-low-only" />
+              <span>Low stock only</span>
+            </label>
+            <div id="stock-summary" class="stock-summary"></div>
+            <div id="stock-list" class="library-list"></div>
+            <div id="stock-pager" class="list-pager"></div>
+          </div>
+
+          <div id="master-settings-pane" hidden>
+            <h2 class="section-title">Excel</h2>
+            <p class="hint">Sheets: Materials, Products, Variants, BOM, StockMovements. Designed for large catalogues (1200+ products).</p>
+            <div class="settings-actions">
+              <button type="button" id="btn-export-excel" class="btn btn-primary btn-block">Export to Excel</button>
+              <button type="button" id="btn-import-excel" class="btn btn-block">Import from Excel</button>
+              <button type="button" id="btn-excel-template" class="btn btn-ghost btn-block">Download template</button>
+              <input type="file" id="excel-file-input" accept=".xlsx,.xls,.csv" hidden />
+            </div>
+
+            <h2 class="section-title mt-lg">Cloud database (Supabase)</h2>
+            <p class="hint">Create a project at supabase.com, run <code>supabase/schema.sql</code>, paste Project URL + anon key, then sign in. Push/pull require authentication.</p>
+            <label class="field mt">
+              <span>Project URL</span>
+              <input type="url" id="supabase-url" placeholder="https://xxxx.supabase.co" autocomplete="off" />
+            </label>
+            <label class="field mt">
+              <span>Anon / public key</span>
+              <textarea id="supabase-key" rows="3" placeholder="eyJhbGciOi…" autocomplete="off"></textarea>
+            </label>
+            <div class="settings-actions mt">
+              <button type="button" id="cloud-save-btn" class="btn btn-primary btn-block">Save settings</button>
+            </div>
+
+            <h2 class="section-title mt-lg">Cloud sign-in</h2>
+            <p id="cloud-auth-status" class="hint">Not signed in.</p>
+            <label class="field mt">
+              <span>Email</span>
+              <input type="email" id="supabase-email" placeholder="you@mafurniture.in" autocomplete="username" />
+            </label>
+            <label class="field mt">
+              <span>Password</span>
+              <input type="password" id="supabase-password" placeholder="••••••••" autocomplete="current-password" />
+            </label>
+            <div class="settings-actions mt">
+              <button type="button" id="cloud-signin-btn" class="btn btn-primary btn-block">Sign in</button>
+              <button type="button" id="cloud-signup-btn" class="btn btn-block">Create account</button>
+              <button type="button" id="cloud-signout-btn" class="btn btn-ghost btn-block">Sign out</button>
+            </div>
+
+            <p id="cloud-sync-meta" class="hint mt"></p>
+            <div class="settings-actions mt">
+              <button type="button" id="cloud-test-btn" class="btn btn-block">Test connection</button>
+              <button type="button" id="cloud-push-btn" class="btn btn-block">Push local → cloud</button>
+              <button type="button" id="cloud-pull-btn" class="btn btn-block">Pull cloud → local</button>
+            </div>
+            <p class="hint mt">Permanent URL: deploy this folder to Vercel or Netlify, then set that URL under Supabase Auth → URL Configuration → Site URL.</p>
+          </div>
+        </aside>
+
+        <section class="panel master-detail" id="product-detail">
+          <div class="empty-state">
+            <p class="empty-title">Select a product</p>
+            <p class="empty-body">Open a finished good to set per-unit materials (BOM), run Production for a quantity, deduct raw stock, and print the materials list.</p>
+          </div>
+        </section>
+        <section class="panel master-detail" id="material-detail" hidden>
+          <div class="empty-state">
+            <p class="empty-title">Select a material</p>
+            <p class="empty-body">Materials are the building blocks of every product BOM — sheets, hardware, edge banding, finishes.</p>
+          </div>
+        </section>
+        <section class="panel master-detail" id="stock-detail" hidden>
+          <div class="empty-state">
+            <p class="empty-title">Stock control</p>
+            <p class="empty-body">Select a SKU to adjust quantity, set reorder level, or review recent movements.</p>
+          </div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <!-- Save layout modal -->
+  <dialog id="save-dialog" class="modal">
+    <form id="save-form">
+      <h2>Save layout to library</h2>
+      <label class="field">
+        <span>Layout name</span>
+        <input type="text" id="save-name" required />
+      </label>
+      <label class="field">
+        <span>Tags (comma-separated)</span>
+        <input type="text" id="save-tags" placeholder="kitchen, plywood, 18mm" />
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="save-cancel" class="btn btn-ghost">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Product editor -->
+  <dialog id="product-dialog" class="modal modal-wide">
+    <form id="product-form">
+      <h2 id="product-dialog-title">New product</h2>
+      <input type="hidden" name="id" />
+      <div class="field-row">
+        <label class="field">
+          <span>SKU</span>
+          <input type="text" name="sku" placeholder="WRD-2D-210" />
+        </label>
+        <label class="field grow">
+          <span>Name</span>
+          <input type="text" name="name" required placeholder="2-Door Wardrobe" />
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field">
+          <span>Category</span>
+          <input type="text" name="category" list="product-categories" placeholder="wardrobe" />
+          <datalist id="product-categories">
+            <option value="wardrobe"></option>
+            <option value="bed"></option>
+            <option value="kitchen"></option>
+            <option value="table"></option>
+            <option value="sofa"></option>
+            <option value="storage"></option>
+            <option value="furniture"></option>
+          </datalist>
+        </label>
+        <label class="field">
+          <span>Sell price (₹)</span>
+          <input type="number" name="sellPrice" min="0" step="0.01" />
+        </label>
+        <label class="field">
+          <span>Unit</span>
+          <select name="unit">
+            <option value="pcs">pcs</option>
+            <option value="set">set</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Status</span>
+          <select name="status">
+            <option value="active">active</option>
+            <option value="draft">draft</option>
+            <option value="discontinued">discontinued</option>
+          </select>
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field">
+          <span>Qty on hand</span>
+          <input type="number" name="qtyOnHand" min="0" step="0.01" value="0" />
+        </label>
+        <label class="field">
+          <span>Reorder level</span>
+          <input type="number" name="reorderLevel" min="0" step="0.01" value="0" />
+        </label>
+        <label class="field grow">
+          <span>Location</span>
+          <input type="text" name="location" placeholder="Showroom / Store" />
+        </label>
+      </div>
+      <label class="field">
+        <span>Description</span>
+        <textarea name="description" rows="2"></textarea>
+      </label>
+      <label class="field">
+        <span>Notes</span>
+        <textarea name="notes" rows="2"></textarea>
+      </label>
+      <p class="hint">If you add custom variants (finish/size/colour), stock is tracked per variant instead.</p>
+      <div class="modal-actions">
+        <button type="button" id="product-cancel" class="btn btn-ghost">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save product</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Material editor -->
+  <dialog id="material-dialog" class="modal modal-wide">
+    <form id="material-form">
+      <h2 id="material-dialog-title">New material</h2>
+      <input type="hidden" name="id" />
+      <div class="field-row">
+        <label class="field">
+          <span>SKU</span>
+          <input type="text" name="sku" placeholder="PLY-18-8X4" />
+        </label>
+        <label class="field grow">
+          <span>Name</span>
+          <input type="text" name="name" required placeholder="Plywood 18mm 8×4" />
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field">
+          <span>Category</span>
+          <select name="category">
+            <option value="sheet">sheet / panel</option>
+            <option value="hardware">hardware</option>
+            <option value="edge">edge banding</option>
+            <option value="finish">finish</option>
+            <option value="other">other</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Unit</span>
+          <select name="unit">
+            <option value="pcs">pcs</option>
+            <option value="sheet">sheet</option>
+            <option value="m">m</option>
+            <option value="sqft">sqft</option>
+            <option value="kg">kg</option>
+            <option value="l">l</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Unit cost (₹)</span>
+          <input type="number" name="unitCost" min="0" step="0.01" />
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field">
+          <span>Width</span>
+          <input type="number" name="width" min="0" step="0.01" placeholder="For panels" />
+        </label>
+        <label class="field">
+          <span>Height</span>
+          <input type="number" name="height" min="0" step="0.01" placeholder="For panels" />
+        </label>
+        <label class="field">
+          <span>Thickness</span>
+          <input type="number" name="thickness" min="0" step="0.01" />
+        </label>
+      </div>
+      <label class="field">
+        <span>Supplier</span>
+        <input type="text" name="supplier" />
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span>Qty on hand</span>
+          <input type="number" name="qtyOnHand" min="0" step="0.01" value="0" />
+        </label>
+        <label class="field">
+          <span>Reorder level</span>
+          <input type="number" name="reorderLevel" min="0" step="0.01" value="0" />
+        </label>
+        <label class="field grow">
+          <span>Location</span>
+          <input type="text" name="location" placeholder="Yard / Store bin" />
+        </label>
+      </div>
+      <label class="field">
+        <span>Notes</span>
+        <textarea name="notes" rows="2"></textarea>
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="material-cancel" class="btn btn-ghost">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save material</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Variant editor -->
+  <dialog id="variant-dialog" class="modal modal-wide">
+    <form id="variant-form">
+      <h2 id="variant-dialog-title">New variant</h2>
+      <input type="hidden" name="id" />
+      <input type="hidden" name="productId" />
+      <div class="field-row">
+        <label class="field">
+          <span>Variant SKU</span>
+          <input type="text" name="sku" placeholder="WRD-2D-210-WAL" required />
+        </label>
+        <label class="field grow">
+          <span>Name</span>
+          <input type="text" name="name" required placeholder="Walnut / 2100" />
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field">
+          <span>Finish</span>
+          <input type="text" name="finish" placeholder="Walnut laminate" />
+        </label>
+        <label class="field">
+          <span>Size</span>
+          <input type="text" name="size" placeholder="2100" />
+        </label>
+        <label class="field">
+          <span>Colour</span>
+          <input type="text" name="colour" placeholder="Walnut" />
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field grow">
+          <span>Other attributes</span>
+          <input type="text" name="attributes" placeholder="Soft-close, LED, etc." />
+        </label>
+        <label class="field">
+          <span>Sell price (₹)</span>
+          <input type="number" name="sellPrice" min="0" step="0.01" />
+        </label>
+        <label class="field">
+          <span>Status</span>
+          <select name="status">
+            <option value="active">active</option>
+            <option value="draft">draft</option>
+            <option value="discontinued">discontinued</option>
+          </select>
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field">
+          <span>Qty on hand</span>
+          <input type="number" name="qtyOnHand" min="0" step="0.01" value="0" />
+        </label>
+        <label class="field">
+          <span>Reorder level</span>
+          <input type="number" name="reorderLevel" min="0" step="0.01" value="0" />
+        </label>
+        <label class="field grow">
+          <span>Location</span>
+          <input type="text" name="location" />
+        </label>
+      </div>
+      <label class="field">
+        <span>Notes</span>
+        <textarea name="notes" rows="2"></textarea>
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="variant-cancel" class="btn btn-ghost">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save variant</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Stock adjust -->
+  <dialog id="stock-dialog" class="modal">
+    <form id="stock-form">
+      <h2>Adjust stock</h2>
+      <input type="hidden" name="itemType" />
+      <input type="hidden" name="itemId" />
+      <p class="hint" id="stock-dialog-item"></p>
+      <label class="field">
+        <span>Action</span>
+        <select name="reason" id="stock-reason">
+          <option value="receive">Receive (+)</option>
+          <option value="issue">Issue / sale (−)</option>
+          <option value="produce">Produce (+)</option>
+          <option value="adjust">Stock count adjust</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Quantity</span>
+        <input type="number" name="qty" min="0.001" step="0.001" required />
+      </label>
+      <label class="field">
+        <span>Reference</span>
+        <input type="text" name="reference" placeholder="PO / Invoice / Job #" />
+      </label>
+      <label class="field">
+        <span>Notes</span>
+        <input type="text" name="notes" />
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="stock-cancel" class="btn btn-ghost">Cancel</button>
+        <button type="submit" class="btn btn-primary">Post movement</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

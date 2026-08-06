@@ -1,0 +1,37 @@
+# M A FURNITURE — Netlify (GitHub continuous deploy)
+#
+# Connect this repo in Netlify; Site configuration picks up these settings.
+# Static HTML/CSS/JS site: no framework build step.
+
+[build]
+  publish = "."
+  command = "echo Static site — no build step"
+
+# Fallback for unknown paths → index.html (does not override real files like /js/*)
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "DENY"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+
+[[headers]]
+  for = "/js/*"
+  [headers.values]
+    Cache-Control = "public, max-age=3600, must-revalidate"
+
+[[headers]]
+  for = "/css/*"
+  [headers.values]
+    Cache-Control = "public, max-age=3600, must-revalidate"
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"

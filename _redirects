@@ -1,0 +1,3 @@
+# Same SPA fallback as netlify.toml [[redirects]] (kept for Drop deploys / clarity).
+# Real files under /js, /css, etc. still take precedence.
+/*    /index.html   200
