@@ -29,14 +29,27 @@ import {
   saveDesign,
   listDesigns,
 } from "./biz-db.js";
-import { getSession, isStaffRole } from "./auth-rbac.js";
+import {
+  getSession,
+  isStaffRole,
+  getAdminQueues,
+  approveB2bUser,
+  rejectB2bUser,
+  approveStaffLogin,
+  registerStaffRequest,
+} from "./auth-rbac.js";
 import {
   handleTypes,
+  hingeTypes,
+  finishPresets,
   generatePanels,
   drawElevation2d,
-  drawCabinet3d,
   canvasToDataUrl,
+  newComponent,
+  computeInteriorMeasurements,
+  hardwareSpec,
 } from "./designer.js";
+import { mountCabinet3d, disposeCabinet3d } from "./design-3d.js";
 
 /** @type {(msg: string) => void} */
 let toast = (m) => console.log(m);
@@ -45,6 +58,10 @@ let sendToPlanner = () => {};
 
 let opsTab = "crm";
 let portalTab = "offers";
+/** @type {object[]} */
+let designComponents = [];
+/** @type {ReturnType<typeof mountCabinet3d> | null} */
+let design3dApi = null;
 
 export function initBizUi(opts = {}) {
   toast = opts.onToast || toast;
@@ -69,6 +86,7 @@ export async function showOpsView(tab = opsTab) {
   if (tab === "inventory") await renderInventory();
   if (tab === "waste") await renderWaste();
   if (tab === "orders") await renderOrders();
+  if (tab === "security") await renderSecurity();
 }
 
 export async function showPortalView(tab = portalTab) {
@@ -228,6 +246,23 @@ function bindForms() {
       if (opsTab === "crm") renderCrm();
     } catch (err) {
       toast(err.message || "Offer failed.");
+    }
+  });
+
+  document.getElementById("staff-create-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const master = document.getElementById("admin-master-password")?.value || "";
+    try {
+      await registerStaffRequest(
+        { name: fd.get("name"), email: fd.get("email"), password: fd.get("password") },
+        master
+      );
+      e.target.reset();
+      toast("Staff account created.");
+      renderSecurity();
+    } catch (err) {
+      toast(err.message || "Staff create failed.");
     }
   });
 }
@@ -494,16 +529,115 @@ async function renderOrders() {
   const orders = await listProductionOrders();
   list.innerHTML = orders.length
     ? orders
-        .map(
-          (o) => `<article class="biz-card">
+        .map((o) => {
+          const hw = o.hardware || {};
+          const interior = (o.interiorMeasurements || [])
+            .slice(0, 6)
+            .map((m) => `<li>${escapeHtml(m.name)}: ${escapeHtml(String(m.value))} ${escapeHtml(m.unit || "")}</li>`)
+            .join("");
+          return `<article class="biz-card">
         <header><strong>${escapeHtml(o.number)}</strong><span class="pill">${escapeHtml(o.status)}</span></header>
-        <p>H ${o.height} · W ${o.width} · D ${o.depth} · handle: ${escapeHtml(o.handleType)}</p>
-        ${o.picture3d ? `<img class="po-thumb" src="${o.picture3d}" alt="3D preview" />` : ""}
+        <p><strong>Size</strong> H ${o.height} · W ${o.width} · D ${o.depth} ${escapeHtml(o.unit || "mm")}</p>
+        <p><strong>Hardware</strong> handle ${escapeHtml(o.handleType)} · hinge ${escapeHtml(o.hingeType || hw.hingeType || "")}
+          · hinges ×${hw.hingeQty ?? "—"} · handles ×${hw.handleQty ?? "—"} · runners ×${hw.runnerQty ?? "—"}</p>
+        <p><strong>Material</strong> ${escapeHtml(o.materialSpec || hw.materialSpec || o.finish || "—")}</p>
+        ${interior ? `<div><strong>Interior</strong><ul class="po-list">${interior}</ul></div>` : ""}
+        <div class="po-shots">
+          ${o.snapshot2d ? `<figure><img class="po-thumb" src="${o.snapshot2d}" alt="2D" /><figcaption>2D</figcaption></figure>` : ""}
+          ${o.picture3d ? `<figure><img class="po-thumb" src="${o.picture3d}" alt="3D" /><figcaption>3D</figcaption></figure>` : ""}
+        </div>
         <p class="muted">${escapeHtml(o.notes || "")}</p>
-      </article>`
-        )
+      </article>`;
+        })
         .join("")
     : `<p class="empty-body">No production orders. Create one from the Design Studio.</p>`;
+}
+
+async function renderSecurity() {
+  const session = getSession();
+  if (session?.role !== "admin") {
+    toast("Security panel is Main Admin only.");
+    return;
+  }
+  const queues = await getAdminQueues();
+  const b2bEl = document.getElementById("b2b-pending-list");
+  const staffEl = document.getElementById("staff-otp-list");
+  if (b2bEl) {
+    b2bEl.innerHTML = queues.b2bPending.length
+      ? queues.b2bPending
+          .map(
+            (u) => `<article class="biz-card">
+          <header><strong>${escapeHtml(u.name)}</strong><span class="pill pill-b2b">B2B</span></header>
+          <p class="muted">${escapeHtml(u.email)} · ${escapeHtml(u.company || "")}</p>
+          <div class="biz-card-actions">
+            <button type="button" class="btn btn-sm btn-primary" data-b2b-approve="${u.id}">Approve</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-b2b-reject="${u.id}">Reject</button>
+          </div>
+        </article>`
+          )
+          .join("")
+      : `<p class="muted">No pending B2B registrations.</p>`;
+    b2bEl.querySelectorAll("[data-b2b-approve]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const master = document.getElementById("admin-master-password")?.value || "";
+        try {
+          await approveB2bUser(btn.dataset.b2bApprove, master);
+          toast("B2B dealer approved.");
+          renderSecurity();
+        } catch (err) {
+          toast(err.message || "Approve failed.");
+        }
+      });
+    });
+    b2bEl.querySelectorAll("[data-b2b-reject]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const master = document.getElementById("admin-master-password")?.value || "";
+        try {
+          await rejectB2bUser(btn.dataset.b2bReject, master);
+          toast("B2B registration rejected.");
+          renderSecurity();
+        } catch (err) {
+          toast(err.message || "Reject failed.");
+        }
+      });
+    });
+  }
+  if (staffEl) {
+    staffEl.innerHTML = queues.staffLogins.length
+      ? queues.staffLogins
+          .map(
+            (p) => `<article class="biz-card">
+          <header><strong>${escapeHtml(p.name || p.email)}</strong>
+            <span class="pill">${escapeHtml(p.status)}</span></header>
+          <p class="muted">${escapeHtml(p.email)} · expires ${new Date(p.expiresAt).toLocaleString()}</p>
+          <div class="biz-card-actions">
+            ${
+              p.status === "awaiting_admin"
+                ? `<button type="button" class="btn btn-sm btn-primary" data-staff-approve="${p.id}">Approve &amp; show OTP</button>`
+                : `<span class="muted">OTP already issued — staff must enter it</span>`
+            }
+          </div>
+        </article>`
+          )
+          .join("")
+      : `<p class="muted">No staff login requests.</p>`;
+    staffEl.querySelectorAll("[data-staff-approve]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const master = document.getElementById("admin-master-password")?.value || "";
+        try {
+          const r = await approveStaffLogin(btn.dataset.staffApprove, master);
+          const out = document.getElementById("last-staff-otp");
+          if (out) {
+            out.textContent = `OTP for ${r.email}: ${r.otp} (share securely; expires with the request).`;
+          }
+          toast("Staff OTP issued.");
+          renderSecurity();
+        } catch (err) {
+          toast(err.message || "Approval failed.");
+        }
+      });
+    });
+  }
 }
 
 async function renderPortalOffers() {
@@ -555,45 +689,129 @@ async function renderPortalQuotes() {
     : `<p class="muted">No dealer quotations yet — ask sales to issue one in Ops.</p>`;
 }
 
-function renderArPane() {
-  const stage = document.getElementById("ar-stage");
-  if (!stage) return;
-  const spec = readDesignSpec();
-  stage.innerHTML = `
-    <div class="ar-room">
-      <canvas id="ar-canvas" class="design-canvas" width="640" height="400"></canvas>
-      <p class="hint">Place the unit in a room preview. On supported phones, use <strong>Open AR</strong> for in-home scale check (WebXR / Scene Viewer style).</p>
-      <div class="settings-actions">
-        <button type="button" id="ar-refresh" class="btn btn-block">Refresh preview</button>
-        <button type="button" id="ar-open" class="btn btn-primary btn-block">Open AR (device)</button>
-      </div>
-    </div>`;
-  const canvas = document.getElementById("ar-canvas");
-  if (canvas) drawCabinet3d(canvas, spec);
-  document.getElementById("ar-refresh")?.addEventListener("click", () => renderArPane());
-  document.getElementById("ar-open")?.addEventListener("click", () => {
-    // Practical AR entry: WebXR if available, else instructional deep-link pattern
-    if (navigator.xr) {
-      toast("WebXR available — use a headset/phone AR browser session with the 3D preview.");
-    } else {
-      toast("AR: open this page on a phone. Preview above is used for in-home scale reference; Scene Viewer / Quick Look can load exported GLB later.");
-    }
-    // Persist a simple AR intent flag for future native GLB hook
-    sessionStorage.setItem("ma_ar_intent", JSON.stringify(spec));
-  });
-}
-
 function readDesignSpec() {
+  const finishSel = document.getElementById("des-finish");
+  const finishId = finishSel?.value || "oak";
+  const finishMeta = finishPresets().find((f) => f.id === finishId);
   return {
     width: Number(document.getElementById("des-w")?.value) || 600,
     height: Number(document.getElementById("des-h")?.value) || 720,
     depth: Number(document.getElementById("des-d")?.value) || 450,
     unit: document.getElementById("des-unit")?.value || "mm",
     handleType: document.getElementById("des-handle")?.value || "profile",
-    finish: document.getElementById("des-finish")?.value || "Oak",
-    shelves: Number(document.getElementById("des-shelves")?.value) || 2,
+    hingeType: document.getElementById("des-hinge")?.value || "overlay",
+    finishId,
+    finish: finishMeta?.label || finishId,
+    materialSpec: document.getElementById("des-material")?.value || "",
     doors: Number(document.getElementById("des-doors")?.value) || 2,
+    components: designComponents,
   };
+}
+
+function renderComponentEditor() {
+  const el = document.getElementById("des-components");
+  if (!el) return;
+  el.innerHTML = designComponents.length
+    ? designComponents
+        .map((c) => {
+          if (c.type === "shelf") {
+            return `<div class="biz-card comp-card" data-comp="${c.id}">
+              <header><strong>Shelf</strong>
+                <button type="button" class="btn btn-sm btn-ghost" data-comp-del="${c.id}">×</button></header>
+              <label class="field"><span>Height from bottom</span>
+                <input type="number" data-comp-field="yFromBottom" data-comp-id="${c.id}" value="${c.yFromBottom}" /></label>
+              <label class="field mt"><span>Thickness</span>
+                <input type="number" data-comp-field="thickness" data-comp-id="${c.id}" value="${c.thickness}" /></label>
+            </div>`;
+          }
+          if (c.type === "drawer") {
+            return `<div class="biz-card comp-card" data-comp="${c.id}">
+              <header><strong>Drawer</strong>
+                <button type="button" class="btn btn-sm btn-ghost" data-comp-del="${c.id}">×</button></header>
+              <div class="field-row">
+                <label class="field"><span>W</span><input type="number" data-comp-field="width" data-comp-id="${c.id}" value="${c.width}" /></label>
+                <label class="field"><span>H</span><input type="number" data-comp-field="height" data-comp-id="${c.id}" value="${c.height}" /></label>
+                <label class="field"><span>D</span><input type="number" data-comp-field="depth" data-comp-id="${c.id}" value="${c.depth}" /></label>
+              </div>
+              <label class="field mt"><span>Bottom from floor</span>
+                <input type="number" data-comp-field="yFromBottom" data-comp-id="${c.id}" value="${c.yFromBottom}" /></label>
+            </div>`;
+          }
+          return `<div class="biz-card comp-card" data-comp="${c.id}">
+            <header><strong>Partition</strong>
+              <button type="button" class="btn btn-sm btn-ghost" data-comp-del="${c.id}">×</button></header>
+            <label class="field"><span>From left</span>
+              <input type="number" data-comp-field="xFromLeft" data-comp-id="${c.id}" value="${c.xFromLeft}" /></label>
+            <label class="field mt"><span>Thickness</span>
+              <input type="number" data-comp-field="thickness" data-comp-id="${c.id}" value="${c.thickness}" /></label>
+          </div>`;
+        })
+        .join("")
+    : `<p class="muted">No interior components yet.</p>`;
+
+  el.querySelectorAll("[data-comp-del]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      designComponents = designComponents.filter((c) => c.id !== btn.dataset.compDel);
+      renderComponentEditor();
+      refreshDesignViews();
+    });
+  });
+  el.querySelectorAll("[data-comp-field]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const c = designComponents.find((x) => x.id === input.dataset.compId);
+      if (!c) return;
+      c[input.dataset.compField] = Number(input.value);
+      refreshDesignViews();
+    });
+  });
+}
+
+function refreshDesignViews() {
+  const spec = readDesignSpec();
+  const c2 = document.getElementById("design-2d");
+  const c3 = document.getElementById("design-3d");
+  if (c2) drawElevation2d(c2, spec, designComponents);
+  if (c3) {
+    design3dApi?.dispose?.();
+    design3dApi = mountCabinet3d(c3, spec, designComponents);
+  }
+  const panels = generatePanels(spec, designComponents);
+  const bom = document.getElementById("design-bom");
+  if (bom) {
+    bom.innerHTML = panels
+      .map((p) => `<div class="biz-row">${escapeHtml(p.name)} · ${p.w}×${p.h} · qty ${p.qty}</div>`)
+      .join("");
+  }
+  const meas = document.getElementById("design-measurements");
+  if (meas) {
+    const rows = computeInteriorMeasurements(spec, designComponents);
+    meas.innerHTML = rows
+      .map((m) => `<div class="biz-row">${escapeHtml(m.name)}: <strong>${escapeHtml(String(m.value))}</strong> ${escapeHtml(m.unit || "")}</div>`)
+      .join("");
+  }
+}
+
+function renderArPane() {
+  const stage = document.getElementById("ar-stage");
+  if (!stage) return;
+  const spec = readDesignSpec();
+  stage.innerHTML = `
+    <div class="ar-room">
+      <canvas id="ar-canvas" class="design-canvas design-canvas-3d"></canvas>
+      <p class="hint">Orbit preview for in-home scale. On phones with WebXR, use Open AR.</p>
+      <div class="settings-actions">
+        <button type="button" id="ar-refresh" class="btn btn-block">Refresh preview</button>
+        <button type="button" id="ar-open" class="btn btn-primary btn-block">Open AR (device)</button>
+      </div>
+    </div>`;
+  const canvas = document.getElementById("ar-canvas");
+  if (canvas) mountCabinet3d(canvas, spec, designComponents);
+  document.getElementById("ar-refresh")?.addEventListener("click", () => renderArPane());
+  document.getElementById("ar-open")?.addEventListener("click", () => {
+    if (navigator.xr) toast("WebXR available on this device.");
+    else toast("Open on a phone for AR placement. Preview above is the scale reference.");
+    sessionStorage.setItem("ma_ar_intent", JSON.stringify(spec));
+  });
 }
 
 function bindDesigner() {
@@ -606,36 +824,62 @@ function bindDesigner() {
       handleSel.appendChild(opt);
     });
   }
+  const hingeSel = document.getElementById("des-hinge");
+  if (hingeSel && !hingeSel.options.length) {
+    hingeTypes().forEach((h) => {
+      const opt = document.createElement("option");
+      opt.value = h.id;
+      opt.textContent = h.label;
+      hingeSel.appendChild(opt);
+    });
+  }
+  const finishSel = document.getElementById("des-finish");
+  if (finishSel && !finishSel.options.length) {
+    finishPresets().forEach((f) => {
+      const opt = document.createElement("option");
+      opt.value = f.id;
+      opt.textContent = f.label;
+      finishSel.appendChild(opt);
+    });
+    finishSel.value = "walnut";
+  }
 
-  const refresh = () => {
+  // Seed one shelf + drawer for empty studio
+  if (!designComponents.length) {
     const spec = readDesignSpec();
-    const c2 = document.getElementById("design-2d");
-    const c3 = document.getElementById("design-3d");
-    if (c2) drawElevation2d(c2, spec);
-    if (c3) drawCabinet3d(c3, spec);
-    const panels = generatePanels(spec);
-    const bom = document.getElementById("design-bom");
-    if (bom) {
-      bom.innerHTML = panels
-        .map((p) => `<div class="biz-row">${escapeHtml(p.name)} · ${p.w}×${p.h} · qty ${p.qty}</div>`)
-        .join("");
-    }
-  };
+    designComponents = [newComponent("shelf", spec), newComponent("drawer", spec)];
+  }
 
-  ["des-w", "des-h", "des-d", "des-unit", "des-handle", "des-finish", "des-shelves", "des-doors"].forEach(
+  document.querySelectorAll("[data-add-comp]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      designComponents.push(newComponent(btn.dataset.addComp, readDesignSpec()));
+      renderComponentEditor();
+      refreshDesignViews();
+    });
+  });
+
+  ["des-w", "des-h", "des-d", "des-unit", "des-handle", "des-hinge", "des-finish", "des-doors", "des-material"].forEach(
     (id) => {
-      document.getElementById(id)?.addEventListener("input", refresh);
-      document.getElementById(id)?.addEventListener("change", refresh);
+      document.getElementById(id)?.addEventListener("change", refreshDesignViews);
+      document.getElementById(id)?.addEventListener("input", () => {
+        clearTimeout(bindDesigner._t);
+        bindDesigner._t = setTimeout(refreshDesignViews, 200);
+      });
     }
   );
 
-  document.getElementById("des-refresh")?.addEventListener("click", refresh);
+  document.getElementById("des-refresh")?.addEventListener("click", refreshDesignViews);
+  document.getElementById("des-toggle-doors")?.addEventListener("click", () => {
+    const open = design3dApi?.toggleDoors?.();
+    toast(open ? "Doors opening" : "Doors closing");
+  });
+
   document.getElementById("des-to-planner")?.addEventListener("click", () => {
     const spec = readDesignSpec();
-    const panels = generatePanels(spec);
+    const panels = generatePanels(spec, designComponents);
     sendToPlanner(panels, {
       jobName: `Custom ${spec.width}×${spec.height}`,
-      jobNotes: `Handle: ${spec.handleType}; finish: ${spec.finish}`,
+      jobNotes: `Handle: ${spec.handleType}; hinge: ${spec.hingeType}; ${spec.materialSpec}`,
       thickness: 18,
     });
     toast("Panels sent to Cut Planner.");
@@ -644,12 +888,19 @@ function bindDesigner() {
   document.getElementById("des-create-po")?.addEventListener("click", async () => {
     const spec = readDesignSpec();
     const session = getSession();
-    const c3 = document.getElementById("design-3d");
-    const picture3d = c3 ? canvasToDataUrl(c3) : "";
+    const c2 = document.getElementById("design-2d");
+    const snapshot2d = c2 ? canvasToDataUrl(c2) : "";
+    const picture3d = design3dApi?.snapshot?.() || "";
+    const panels = generatePanels(spec, designComponents);
+    const interiorMeasurements = computeInteriorMeasurements(spec, designComponents);
+    const hardware = hardwareSpec(spec);
     const design = await saveDesign({
       name: `Unit ${spec.width}×${spec.height}`,
       ...spec,
-      panels: generatePanels(spec),
+      panels,
+      components: designComponents,
+      interiorMeasurements,
+      snapshot2d,
       thumbnail3d: picture3d,
       customerId: session?.customerId || null,
     });
@@ -659,20 +910,30 @@ function bindDesigner() {
       width: spec.width,
       height: spec.height,
       depth: spec.depth,
+      unit: spec.unit,
       handleType: spec.handleType,
+      hingeType: spec.hingeType,
+      finish: spec.finish,
+      materialSpec: spec.materialSpec,
+      panels,
+      components: designComponents,
+      interiorMeasurements,
+      hardware,
+      snapshot2d,
       picture3d,
-      notes: `Finish ${spec.finish}; ${spec.doors} door(s), ${spec.shelves} shelf(ves)`,
+      notes: `Doors ${spec.doors}; components ${designComponents.length}`,
     });
-    toast(`Production order ${po.number} created with H/W/handle + 3D picture.`);
+    toast(`Production order ${po.number} created with full specs.`);
   });
 
-  // initial draw when view exists
-  setTimeout(refresh, 50);
+  renderComponentEditor();
+  setTimeout(refreshDesignViews, 80);
+  window.addEventListener("resize", () => design3dApi?.resize?.());
 }
 
 export async function refreshDesignStudio() {
-  const btn = document.getElementById("des-refresh");
-  btn?.click();
+  renderComponentEditor();
+  refreshDesignViews();
   const designs = await listDesigns();
   const el = document.getElementById("saved-designs");
   if (el) {
@@ -688,4 +949,4 @@ export async function refreshDesignStudio() {
   }
 }
 
-export { isStaffRole };
+export { isStaffRole, disposeCabinet3d };

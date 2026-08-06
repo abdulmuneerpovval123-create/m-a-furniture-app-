@@ -4,7 +4,7 @@
  */
 
 const DB_NAME = "ma-furniture-biz";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const STORES = {
   users: "users",
@@ -18,6 +18,7 @@ const STORES = {
   productionOrders: "production_orders",
   designRequests: "design_requests",
   offers: "offers",
+  pendingLogins: "pending_logins",
   settings: "settings",
 };
 
@@ -36,7 +37,11 @@ function openDb() {
         }
         const store = db.createObjectStore(name, { keyPath: "id" });
         store.createIndex("updatedAt", "updatedAt", { unique: false });
-        if (key === "users") store.createIndex("email", "email", { unique: true });
+        if (key === "users") {
+          store.createIndex("email", "email", { unique: true });
+          store.createIndex("status", "status", { unique: false });
+          store.createIndex("role", "role", { unique: false });
+        }
         if (key === "customers") {
           store.createIndex("type", "type", { unique: false });
           store.createIndex("name", "name", { unique: false });
@@ -60,6 +65,10 @@ function openDb() {
         if (key === "offers") {
           store.createIndex("audience", "audience", { unique: false });
           store.createIndex("active", "active", { unique: false });
+        }
+        if (key === "pendingLogins") {
+          store.createIndex("status", "status", { unique: false });
+          store.createIndex("email", "email", { unique: false });
         }
       }
     };
@@ -138,70 +147,24 @@ export async function setBizSetting(key, value) {
   db.close();
 }
 
-/** Seed demo users + sample data once */
+/** Seed sample catalog data only — no user passwords */
 export async function ensureBizSeed() {
-  const seeded = await getBizSetting("seeded_v1", false);
+  const seeded = await getBizSetting("seeded_v2_catalog", false);
   if (seeded) return;
 
-  const users = [
-    {
-      id: "user_admin",
-      email: "admin@mafurniture.in",
-      password: "admin123",
-      name: "Shop Admin",
-      role: "admin",
-      customerType: null,
-    },
-    {
-      id: "user_staff",
-      email: "staff@mafurniture.in",
-      password: "staff123",
-      name: "Floor Staff",
-      role: "staff",
-      customerType: null,
-    },
-    {
-      id: "user_b2b",
-      email: "dealer@example.com",
-      password: "dealer123",
-      name: "Coastal Interiors (B2B)",
-      role: "b2b",
-      customerType: "b2b",
-      customerId: "cust_b2b1",
-    },
-    {
-      id: "user_b2c",
-      email: "customer@example.com",
-      password: "home123",
-      name: "Home Customer",
-      role: "b2c",
-      customerType: "b2c",
-      customerId: "cust_b2c1",
-    },
-  ];
+  // Also mark old seed so we don't re-add demo users from v1 path
+  await setBizSetting("seeded_v1", true);
 
   const customers = [
     {
-      id: "cust_b2b1",
+      id: "cust_sample_b2b",
       type: "b2b",
-      name: "Coastal Interiors",
-      phone: "+91 98765 00001",
-      email: "dealer@example.com",
-      company: "Coastal Interiors Pvt Ltd",
-      gstin: "32AAAAA0000A1Z5",
-      notes: "Wholesale partner — 12% dealer discount",
-      createdAt: nowIso(),
-      updatedAt: nowIso(),
-    },
-    {
-      id: "cust_b2c1",
-      type: "b2c",
-      name: "Ananya Krishnan",
-      phone: "+91 98765 00002",
-      email: "customer@example.com",
-      company: "",
+      name: "Sample Dealer Co",
+      phone: "",
+      email: "",
+      company: "Sample Dealer Co",
       gstin: "",
-      notes: "Kitchen remodel inquiry",
+      notes: "Sample CRM row — replace with real dealers",
       createdAt: nowIso(),
       updatedAt: nowIso(),
     },
@@ -222,6 +185,7 @@ export async function ensureBizSeed() {
       rackShelf: "R1-S2",
       unitCost: 1850,
       updatedAt: nowIso(),
+      createdAt: nowIso(),
     },
     {
       id: "sheet_2",
@@ -237,42 +201,28 @@ export async function ensureBizSeed() {
       rackShelf: "R2-S1",
       unitCost: 2400,
       updatedAt: nowIso(),
-    },
-    {
-      id: "sheet_3",
-      sku: "MDF-GRY-12",
-      name: "Grey MDF",
-      color: "Grey",
-      widthMm: 2440,
-      heightMm: 1220,
-      thicknessMm: 12,
-      qty: 18,
-      rack: "R1",
-      shelf: "S4",
-      rackShelf: "R1-S4",
-      unitCost: 980,
-      updatedAt: nowIso(),
+      createdAt: nowIso(),
     },
   ];
 
   const offers = [
     {
       id: "offer_1",
-      title: "Kitchen package — 8% off",
-      body: "Modular kitchen carcass + shutters. Valid for B2C home projects this month.",
+      title: "Kitchen package — seasonal offer",
+      body: "Modular kitchen carcass + shutters for home projects.",
       audience: "b2c",
       active: true,
-      validUntil: "2026-09-30",
+      validUntil: "",
       createdAt: nowIso(),
       updatedAt: nowIso(),
     },
     {
       id: "offer_2",
       title: "Dealer volume rebate",
-      body: "Extra 3% rebate on orders above ₹2L this quarter.",
+      body: "Ask sales for current B2B rebate tiers.",
       audience: "b2b",
       active: true,
-      validUntil: "2026-09-30",
+      validUntil: "",
       createdAt: nowIso(),
       updatedAt: nowIso(),
     },
@@ -280,14 +230,13 @@ export async function ensureBizSeed() {
 
   const db = await openDb();
   const tx = db.transaction(
-    [STORES.users, STORES.customers, STORES.sheetStock, STORES.offers, STORES.settings],
+    [STORES.customers, STORES.sheetStock, STORES.offers, STORES.settings],
     "readwrite"
   );
-  for (const u of users) tx.objectStore(STORES.users).put({ ...u, updatedAt: nowIso() });
   for (const c of customers) tx.objectStore(STORES.customers).put(c);
   for (const s of sheets) tx.objectStore(STORES.sheetStock).put(s);
   for (const o of offers) tx.objectStore(STORES.offers).put(o);
-  tx.objectStore(STORES.settings).put({ key: "seeded_v1", value: true });
+  tx.objectStore(STORES.settings).put({ key: "seeded_v2_catalog", value: true });
   tx.objectStore(STORES.settings).put({ key: "wasteTargetPct", value: 12 });
   await txDone(tx);
   db.close();
@@ -303,6 +252,49 @@ export async function findUserByEmail(email) {
 
 export async function listUsers() {
   return getAll(STORES.users);
+}
+
+export async function listPendingUsers() {
+  const rows = await getAll(STORES.users);
+  return rows.filter((u) => u.status === "pending");
+}
+
+export async function saveUser(input) {
+  const now = nowIso();
+  const existing = input.id ? await getById(STORES.users, input.id) : null;
+  const record = {
+    ...existing,
+    ...input,
+    id: input.id || existing?.id || uid("user"),
+    email: String(input.email || existing?.email || "")
+      .trim()
+      .toLowerCase(),
+    updatedAt: now,
+    createdAt: existing?.createdAt || now,
+  };
+  return put(STORES.users, record);
+}
+
+export async function listPendingLogins() {
+  return (await getAll(STORES.pendingLogins)).sort((a, b) =>
+    String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
+  );
+}
+
+export async function getPendingLogin(id) {
+  return getById(STORES.pendingLogins, id);
+}
+
+export async function savePendingLogin(record) {
+  const now = nowIso();
+  return put(STORES.pendingLogins, {
+    ...record,
+    updatedAt: now,
+  });
+}
+
+export async function deletePendingLogin(id) {
+  return remove(STORES.pendingLogins, id);
 }
 
 /* ---------- Customers (CRM) ---------- */
@@ -616,8 +608,15 @@ export async function saveDesign(input) {
     depth: Number(input.depth) || 450,
     unit: input.unit || "mm",
     handleType: input.handleType || "profile",
+    hingeType: input.hingeType || "overlay",
     finish: String(input.finish || "").trim(),
+    materialSpec: String(input.materialSpec || "").trim(),
     panels: Array.isArray(input.panels) ? input.panels : [],
+    components: Array.isArray(input.components) ? input.components : [],
+    interiorMeasurements: Array.isArray(input.interiorMeasurements)
+      ? input.interiorMeasurements
+      : [],
+    snapshot2d: input.snapshot2d || "",
     thumbnail3d: input.thumbnail3d || "",
     customerId: input.customerId || null,
     notes: String(input.notes || "").trim(),
@@ -643,7 +642,18 @@ export async function createProductionOrder(input) {
     width: Number(input.width) || 0,
     height: Number(input.height) || 0,
     depth: Number(input.depth) || 0,
+    unit: input.unit || "mm",
     handleType: input.handleType || "",
+    hingeType: input.hingeType || "",
+    finish: input.finish || "",
+    materialSpec: input.materialSpec || "",
+    panels: Array.isArray(input.panels) ? input.panels : [],
+    components: Array.isArray(input.components) ? input.components : [],
+    interiorMeasurements: Array.isArray(input.interiorMeasurements)
+      ? input.interiorMeasurements
+      : [],
+    hardware: input.hardware || {},
+    snapshot2d: input.snapshot2d || "",
     picture3d: input.picture3d || "",
     status: "queued",
     notes: String(input.notes || "").trim(),

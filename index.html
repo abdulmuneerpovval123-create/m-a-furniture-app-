@@ -10,41 +10,89 @@
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/styles.css" />
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
 </head>
 <body>
   <!-- LOGIN / ROLE GATE -->
   <div id="auth-screen" class="auth-screen">
-    <div class="auth-card">
+    <div class="auth-card auth-card-wide">
       <div class="brand auth-brand">
         <span class="brand-mark" aria-hidden="true"></span>
         <div>
           <h1 class="brand-name">M A FURNITURE</h1>
-          <p class="brand-tag">Choose your portal</p>
+          <p class="brand-tag">Secure portal access</p>
         </div>
       </div>
-      <div class="auth-flows" role="tablist">
-        <button type="button" class="auth-flow active" data-auth-flow="staff">Staff / Admin</button>
-        <button type="button" class="auth-flow" data-auth-flow="b2b">B2B dealer</button>
-        <button type="button" class="auth-flow" data-auth-flow="b2c">B2C home</button>
+
+      <div id="auth-bootstrap" class="auth-panel" hidden>
+        <h2 class="section-title">Main Admin setup</h2>
+        <p class="hint">First-time only. Set a Master Password (protects approvals) and admin login.</p>
+        <form id="bootstrap-form" class="auth-form">
+          <label class="field"><span>Admin name</span><input name="name" required /></label>
+          <label class="field mt"><span>Admin email</span><input type="email" name="email" required autocomplete="username" /></label>
+          <label class="field mt"><span>Admin login password</span><input type="password" name="password" required minlength="8" autocomplete="new-password" /></label>
+          <label class="field mt"><span>Master password</span><input type="password" name="masterPassword" required minlength="8" autocomplete="new-password" /></label>
+          <button type="submit" class="btn btn-primary btn-block mt">Create Main Admin</button>
+        </form>
       </div>
-      <p id="auth-flow-hint" class="hint">Shop floor &amp; office — CRM, quotes, inventory, waste, production.</p>
-      <form id="auth-form" class="auth-form">
-        <label class="field">
-          <span>Email</span>
-          <input type="email" name="email" required autocomplete="username" placeholder="admin@mafurniture.in" />
-        </label>
-        <label class="field mt">
-          <span>Password</span>
-          <input type="password" name="password" required autocomplete="current-password" />
-        </label>
-        <button type="submit" class="btn btn-primary btn-block mt">Sign in</button>
-      </form>
-      <div class="auth-demos hint mt">
-        <p><strong>Demo accounts</strong></p>
-        <p>Staff: admin@mafurniture.in / admin123</p>
-        <p>B2B: dealer@example.com / dealer123</p>
-        <p>B2C: customer@example.com / home123</p>
+
+      <div id="auth-main" class="auth-panel">
+        <div class="auth-flows" role="tablist">
+          <button type="button" class="auth-flow active" data-auth-flow="staff">Staff / Admin</button>
+          <button type="button" class="auth-flow" data-auth-flow="b2b">B2B dealer</button>
+          <button type="button" class="auth-flow" data-auth-flow="b2c">B2C home</button>
+        </div>
+        <p id="auth-flow-hint" class="hint">Staff need Main Admin OTP approval. Admin also requires Master Password.</p>
+
+        <form id="auth-form" class="auth-form">
+          <label class="field">
+            <span>Email</span>
+            <input type="email" name="email" required autocomplete="username" />
+          </label>
+          <label class="field mt" id="auth-password-field">
+            <span>Password</span>
+            <input type="password" name="password" autocomplete="current-password" />
+          </label>
+          <label class="field mt" id="auth-master-field" hidden>
+            <span>Master password</span>
+            <input type="password" name="masterPassword" autocomplete="off" />
+          </label>
+          <label class="field mt" id="auth-otp-field" hidden>
+            <span>One-time code (OTP)</span>
+            <input type="text" name="otp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" />
+          </label>
+          <input type="hidden" name="pendingId" value="" />
+          <button type="submit" class="btn btn-primary btn-block mt" id="auth-submit-btn">Sign in</button>
+        </form>
+
+        <div class="auth-secondary mt">
+          <button type="button" class="btn btn-ghost btn-block" id="btn-show-register" hidden>Create account</button>
+          <button type="button" class="btn btn-ghost btn-block" id="btn-b2c-otp" hidden>Sign in with OTP instead</button>
+        </div>
       </div>
+
+      <div id="auth-register" class="auth-panel" hidden>
+        <h2 class="section-title" id="register-title">Register</h2>
+        <form id="register-form" class="auth-form">
+          <label class="field"><span>Full name</span><input name="name" required /></label>
+          <label class="field mt"><span>Email</span><input type="email" name="email" required /></label>
+          <label class="field mt"><span>Password (min 8)</span><input type="password" name="password" required minlength="8" /></label>
+          <label class="field mt" id="reg-company-field" hidden><span>Company</span><input name="company" /></label>
+          <label class="field mt" id="reg-phone-field"><span>Phone</span><input name="phone" /></label>
+          <label class="field mt" id="reg-gstin-field" hidden><span>GSTIN</span><input name="gstin" /></label>
+          <button type="submit" class="btn btn-primary btn-block mt">Submit registration</button>
+          <button type="button" class="btn btn-ghost btn-block mt" id="btn-back-login">Back to sign in</button>
+        </form>
+      </div>
+
+      <p id="auth-message" class="hint mt" role="status"></p>
     </div>
   </div>
 
@@ -176,6 +224,7 @@
             <button type="button" class="master-tab" data-ops-tab="inventory">Sheet racks</button>
             <button type="button" class="master-tab" data-ops-tab="waste">Waste</button>
             <button type="button" class="master-tab" data-ops-tab="orders">Prod. orders</button>
+            <button type="button" class="master-tab" data-ops-tab="security" id="ops-security-tab">Security</button>
           </div>
 
           <div data-ops-pane="crm">
@@ -263,7 +312,22 @@
 
           <div data-ops-pane="orders" hidden>
             <h2 class="section-title">Production orders</h2>
-            <p class="hint">From Design Studio — includes H/W, handle type, and 3D picture.</p>
+            <p class="hint">From Design Studio — includes interior measurements, hardware, 2D/3D snapshots.</p>
+          </div>
+
+          <div data-ops-pane="security" hidden>
+            <h2 class="section-title">Approvals</h2>
+            <p class="hint">Main Admin only. Master password required for each action.</p>
+            <label class="field mt"><span>Master password</span>
+              <input type="password" id="admin-master-password" autocomplete="off" />
+            </label>
+            <h3 class="section-title mt-lg">Create staff account</h3>
+            <form id="staff-create-form" class="biz-form">
+              <label class="field"><span>Name</span><input name="name" required /></label>
+              <label class="field mt"><span>Email</span><input type="email" name="email" required /></label>
+              <label class="field mt"><span>Temp password</span><input type="password" name="password" required minlength="8" /></label>
+              <button type="submit" class="btn btn-primary btn-block mt">Create staff</button>
+            </form>
           </div>
         </aside>
         <section class="panel master-detail">
@@ -303,14 +367,21 @@
           <div data-ops-pane="orders" hidden>
             <div id="prod-order-list" class="biz-list"></div>
           </div>
+          <div data-ops-pane="security" hidden>
+            <h2 class="section-title">B2B pending approval</h2>
+            <div id="b2b-pending-list" class="biz-list"></div>
+            <h2 class="section-title mt-lg">Staff login OTP requests</h2>
+            <div id="staff-otp-list" class="biz-list"></div>
+            <p id="last-staff-otp" class="hint mt" role="status"></p>
+          </div>
         </section>
       </section>
 
       <!-- DESIGN STUDIO -->
       <section id="view-design" class="view">
         <aside class="panel inputs-panel">
-          <h2 class="section-title">2D drawing → 3D</h2>
-          <p class="hint">Set overall size, handles, and doors. Elevation and isometric preview update live.</p>
+          <h2 class="section-title">2D / 3D Design Studio</h2>
+          <p class="hint">Place shelves, drawers, partitions with exact dimensions. Orbit the 3D view; toggle doors.</p>
           <div class="field-row">
             <label class="field"><span>Width</span><input type="number" id="des-w" value="900" /></label>
             <label class="field"><span>Height</span><input type="number" id="des-h" value="720" /></label>
@@ -320,17 +391,34 @@
             <label class="field"><span>Unit</span>
               <select id="des-unit"><option value="mm">mm</option><option value="in">in</option></select>
             </label>
-            <label class="field"><span>Handle</span><select id="des-handle"></select></label>
-          </div>
-          <label class="field mt"><span>Finish</span><input id="des-finish" value="Walnut" /></label>
-          <div class="field-row mt">
             <label class="field"><span>Doors</span><input type="number" id="des-doors" value="2" min="1" max="4" /></label>
-            <label class="field"><span>Shelves</span><input type="number" id="des-shelves" value="2" min="0" max="6" /></label>
           </div>
+          <label class="field mt"><span>Finish / texture</span>
+            <select id="des-finish"></select>
+          </label>
+          <label class="field mt"><span>Material spec</span>
+            <input id="des-material" value="18mm plywood carcass + laminate" />
+          </label>
+          <div class="field-row mt">
+            <label class="field"><span>Handle</span><select id="des-handle"></select></label>
+            <label class="field"><span>Hinge</span><select id="des-hinge"></select></label>
+          </div>
+
+          <h3 class="section-title mt-lg">Interior components</h3>
+          <div class="settings-actions">
+            <button type="button" class="btn btn-sm" data-add-comp="shelf">+ Shelf</button>
+            <button type="button" class="btn btn-sm" data-add-comp="drawer">+ Drawer</button>
+            <button type="button" class="btn btn-sm" data-add-comp="partition">+ Partition</button>
+          </div>
+          <div id="des-components" class="biz-list mt"></div>
+
           <button type="button" id="des-refresh" class="btn btn-block mt">Refresh views</button>
+          <button type="button" id="des-toggle-doors" class="btn btn-block mt">Open / close doors</button>
           <button type="button" id="des-to-planner" class="btn btn-block mt">Send panels to Cut Planner</button>
           <button type="button" id="des-create-po" class="btn btn-primary btn-block mt">Create production order</button>
-          <h3 class="section-title mt-lg">Auto panel list</h3>
+          <h3 class="section-title mt-lg">Interior measurements</h3>
+          <div id="design-measurements"></div>
+          <h3 class="section-title mt-lg">Panel list</h3>
           <div id="design-bom"></div>
           <h3 class="section-title mt-lg">Saved designs</h3>
           <div id="saved-designs"></div>
@@ -338,12 +426,12 @@
         <section class="panel canvas-panel design-studio">
           <div class="design-grid">
             <div>
-              <h3 class="section-title">2D elevation</h3>
+              <h3 class="section-title">2D elevation + interiors</h3>
               <canvas id="design-2d" class="design-canvas"></canvas>
             </div>
             <div>
-              <h3 class="section-title">3D visualization</h3>
-              <canvas id="design-3d" class="design-canvas"></canvas>
+              <h3 class="section-title">3D (drag to orbit · scroll to zoom)</h3>
+              <canvas id="design-3d" class="design-canvas design-canvas-3d"></canvas>
             </div>
           </div>
         </section>

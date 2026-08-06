@@ -10,6 +10,20 @@ import {
   canAccessView,
   roleMeta,
   isStaffRole,
+  hasMainAdmin,
+  bootstrapMainAdmin,
+  completeAdminLogin,
+  registerB2bDealer,
+  registerB2cCustomer,
+  registerStaffRequest,
+  verifyOtpLogin,
+  requestB2cOtp,
+  peekB2cOtp,
+  approveStaffLogin,
+  approveB2bUser,
+  rejectB2bUser,
+  getAdminQueues,
+  getPendingStaffLoginHint,
 } from "./auth-rbac.js";
 import {
   initBizUi,
@@ -545,6 +559,8 @@ function applyRoleChrome(session) {
   }
   const quotesTab = document.getElementById("portal-quotes-tab");
   if (quotesTab) quotesTab.hidden = session.role !== "b2b" && !isStaffRole(session.role);
+  const secTab = document.getElementById("ops-security-tab");
+  if (secTab) secTab.hidden = session.role !== "admin";
 }
 
 function enterApp(session) {
@@ -562,6 +578,50 @@ function showAuth() {
   if (els.appShell) els.appShell.hidden = true;
 }
 
+function setAuthMessage(msg) {
+  const el = document.getElementById("auth-message");
+  if (el) el.textContent = msg || "";
+}
+
+async function refreshAuthPanels() {
+  const hasAdmin = await hasMainAdmin();
+  const boot = document.getElementById("auth-bootstrap");
+  const main = document.getElementById("auth-main");
+  if (boot) boot.hidden = hasAdmin;
+  if (main) main.hidden = !hasAdmin;
+  updateFlowUi();
+}
+
+function updateFlowUi() {
+  const hint = document.getElementById("auth-flow-hint");
+  const showReg = document.getElementById("btn-show-register");
+  const b2cOtp = document.getElementById("btn-b2c-otp");
+  const masterField = document.getElementById("auth-master-field");
+  const otpField = document.getElementById("auth-otp-field");
+  const pwdField = document.getElementById("auth-password-field");
+
+  if (hint) {
+    hint.textContent =
+      authFlow === "b2b"
+        ? "Dealers may register here. Login stays blocked until Main Admin approval. No staff or B2C-only controls."
+        : authFlow === "b2c"
+          ? "Home customers: password or OTP. Access limited to offers and design tools."
+          : "Staff need Main Admin OTP approval each login. Main Admin also enters Master Password.";
+  }
+  if (showReg) showReg.hidden = authFlow === "staff";
+  if (b2cOtp) b2cOtp.hidden = authFlow !== "b2c";
+  if (masterField) masterField.hidden = true;
+  if (otpField) otpField.hidden = true;
+  if (pwdField) pwdField.hidden = false;
+  const pending = getPendingStaffLoginHint();
+  if (pending?.pendingId && authFlow === "staff") {
+    const form = document.getElementById("auth-form");
+    if (form?.pendingId) form.pendingId.value = pending.pendingId;
+    if (otpField) otpField.hidden = false;
+    setAuthMessage("Enter the OTP from Main Admin to finish staff login.");
+  }
+}
+
 function bindAuth() {
   document.querySelectorAll("[data-auth-flow]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -569,26 +629,143 @@ function bindAuth() {
       document.querySelectorAll("[data-auth-flow]").forEach((b) => {
         b.classList.toggle("active", b === btn);
       });
-      const hint = document.getElementById("auth-flow-hint");
-      if (hint) {
-        hint.textContent =
-          authFlow === "b2b"
-            ? "Wholesale dealers — quotes, offers, custom requests, AR preview."
-            : authFlow === "b2c"
-              ? "Home customers — offers, custom design requests, in-home AR preview."
-              : "Shop floor & office — CRM, quotes, inventory, waste, production.";
-      }
+      document.getElementById("auth-register").hidden = true;
+      document.getElementById("auth-main").hidden = false;
+      updateFlowUi();
+      setAuthMessage("");
     });
+  });
+
+  document.getElementById("bootstrap-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      const session = await bootstrapMainAdmin({
+        name: fd.get("name"),
+        email: fd.get("email"),
+        password: fd.get("password"),
+        masterPassword: fd.get("masterPassword"),
+      });
+      toast("Main Admin created.");
+      enterApp(session);
+    } catch (err) {
+      setAuthMessage(err.message || "Setup failed.");
+    }
+  });
+
+  document.getElementById("btn-show-register")?.addEventListener("click", () => {
+    document.getElementById("auth-main").hidden = true;
+    document.getElementById("auth-register").hidden = false;
+    document.getElementById("register-title").textContent =
+      authFlow === "b2b" ? "B2B dealer registration" : "B2C customer registration";
+    document.getElementById("reg-company-field").hidden = authFlow !== "b2b";
+    document.getElementById("reg-gstin-field").hidden = authFlow !== "b2b";
+    setAuthMessage("");
+  });
+
+  document.getElementById("btn-back-login")?.addEventListener("click", () => {
+    document.getElementById("auth-register").hidden = true;
+    document.getElementById("auth-main").hidden = false;
+  });
+
+  document.getElementById("register-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      if (authFlow === "b2b") {
+        const r = await registerB2bDealer({
+          name: fd.get("name"),
+          email: fd.get("email"),
+          password: fd.get("password"),
+          company: fd.get("company"),
+          phone: fd.get("phone"),
+          gstin: fd.get("gstin"),
+        });
+        setAuthMessage(r.message);
+      } else {
+        await registerB2cCustomer({
+          name: fd.get("name"),
+          email: fd.get("email"),
+          password: fd.get("password"),
+          phone: fd.get("phone"),
+        });
+        setAuthMessage("Account created. You can sign in now.");
+      }
+      document.getElementById("auth-register").hidden = true;
+      document.getElementById("auth-main").hidden = false;
+      e.target.reset();
+    } catch (err) {
+      setAuthMessage(err.message || "Registration failed.");
+    }
+  });
+
+  document.getElementById("btn-b2c-otp")?.addEventListener("click", async () => {
+    const form = document.getElementById("auth-form");
+    const email = form?.email?.value;
+    if (!email) {
+      setAuthMessage("Enter your email first.");
+      return;
+    }
+    try {
+      const r = await requestB2cOtp(email);
+      form.pendingId.value = r.pendingId;
+      document.getElementById("auth-password-field").hidden = true;
+      document.getElementById("auth-otp-field").hidden = false;
+      const code = await peekB2cOtp(r.pendingId);
+      setAuthMessage(`${r.message} (channel code for this device: ${code})`);
+    } catch (err) {
+      setAuthMessage(err.message || "OTP request failed.");
+    }
   });
 
   document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
+    const email = String(fd.get("email") || "");
+    const password = String(fd.get("password") || "");
+    const masterPassword = String(fd.get("masterPassword") || "");
+    const otp = String(fd.get("otp") || "");
+    const pendingId = String(fd.get("pendingId") || "");
+
     try {
-      const session = await login(String(fd.get("email")), String(fd.get("password")), authFlow);
-      toast(`Signed in as ${session.name}`);
-      enterApp(session);
+      // OTP completion path
+      if (otp && pendingId) {
+        const session = await verifyOtpLogin(pendingId, otp);
+        toast(`Signed in as ${session.name}`);
+        enterApp(session);
+        return;
+      }
+
+      // Admin completing master password step
+      const masterField = document.getElementById("auth-master-field");
+      if (masterField && !masterField.hidden && masterPassword) {
+        const session = await completeAdminLogin(email, password, masterPassword);
+        toast(`Signed in as ${session.name}`);
+        enterApp(session);
+        return;
+      }
+
+      const result = await login(email, password, authFlow);
+
+      if (result.needsMaster) {
+        masterField.hidden = false;
+        setAuthMessage("Enter Master Password to unlock Main Admin controls.");
+        return;
+      }
+
+      if (result.needsOtp) {
+        e.target.pendingId.value = result.pendingId;
+        document.getElementById("auth-otp-field").hidden = false;
+        setAuthMessage(result.message);
+        return;
+      }
+
+      if (result.session) {
+        toast(`Signed in as ${result.session.name}`);
+        enterApp(result.session);
+      }
     } catch (err) {
+      setAuthMessage(err.message || "Login failed.");
       toast(err.message || "Login failed.");
     }
   });
@@ -596,7 +773,8 @@ function bindAuth() {
   document.getElementById("btn-logout")?.addEventListener("click", async () => {
     await logout();
     showAuth();
-    toast("Logged out.");
+    await refreshAuthPanels();
+    toast("Logged out — session cleared.");
   });
 }
 
@@ -732,7 +910,8 @@ function bind() {
     onSendToPlanner: receivePartsFromMaster,
   });
 
-  initAuth().then((session) => {
+  initAuth().then(async (session) => {
+    await refreshAuthPanels();
     if (session) enterApp(session);
     else showAuth();
   });
