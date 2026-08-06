@@ -184,6 +184,78 @@ export function hardwareSpec(spec) {
 }
 
 /**
+ * Bay ranges between vertical partitions (plus carcass sides).
+ * Returns sorted segments [{left, right, width}] in carcass coords.
+ */
+export function computeBays(spec, components = []) {
+  const W = Number(spec.width) || 900;
+  const partitions = (components || [])
+    .filter((c) => c.type === "partition")
+    .map((c) => Number(c.xFromLeft))
+    .filter((x) => Number.isFinite(x))
+    .sort((a, b) => a - b);
+  const edges = [18, ...partitions, W - 18];
+  const bays = [];
+  for (let i = 0; i < edges.length - 1; i++) {
+    const left = edges[i];
+    const right = edges[i + 1];
+    const width = Math.max(0, right - left);
+    if (width > 20) bays.push({ left, right, width, index: i });
+  }
+  return bays;
+}
+
+/**
+ * Assign shelf to nearest bay; auto-width to span that bay.
+ * Sets snapped + locked flags when within threshold of equal-space snap lines.
+ */
+export function applyShelfBayAndSnap(shelf, spec, components, opts = {}) {
+  const snapPx = opts.snapThreshold ?? 12;
+  const H = Number(spec.height) || 720;
+  const bays = computeBays(spec, components);
+  if (!bays.length) return shelf;
+
+  const midX = Number(shelf.bayCenterX);
+  let bay = bays[0];
+  if (Number.isFinite(midX)) {
+    bay = bays.reduce((best, b) => {
+      const mid = (b.left + b.right) / 2;
+      const bestMid = (best.left + best.right) / 2;
+      return Math.abs(midX - mid) < Math.abs(midX - bestMid) ? b : best;
+    }, bays[0]);
+  } else if (shelf.bayIndex != null && bays[shelf.bayIndex]) {
+    bay = bays[shelf.bayIndex];
+  }
+
+  shelf.bayIndex = bay.index;
+  shelf.width = Math.round(bay.width - 4);
+  shelf.xFromLeft = Math.round(bay.left + 2);
+
+  // Equal spacing snap within bay height
+  const siblings = (components || []).filter((c) => c.type === "shelf" && c.id !== shelf.id && c.bayIndex === bay.index);
+  const targets = [40, H / 2, H - 40];
+  // Also snap to midpoints between siblings
+  const ys = [20, ...siblings.map((s) => Number(s.yFromBottom)), H - 20].sort((a, b) => a - b);
+  for (let i = 0; i < ys.length - 1; i++) {
+    targets.push((ys[i] + ys[i + 1]) / 2);
+  }
+
+  let locked = false;
+  let y = Number(shelf.yFromBottom);
+  for (const t of targets) {
+    if (Math.abs(y - t) <= snapPx) {
+      y = Math.round(t);
+      locked = true;
+      break;
+    }
+  }
+  shelf.yFromBottom = Math.max(20, Math.min(H - 40, Math.round(y)));
+  shelf.locked = locked;
+  shelf.snapped = locked;
+  return shelf;
+}
+
+/**
  * Draw interactive 2D elevation with components + dimension labels.
  * Returns layout metrics + hit targets for drag-and-drop.
  */
@@ -224,16 +296,49 @@ export function drawElevation2d(canvas, spec, components = []) {
   ctx.fillStyle = "rgba(26,31,36,0.35)";
   ctx.fillRect(x0 + inset, y0 + inset, rw - inset * 2, rh - inset * 2);
 
+  // Bay guides (between partitions)
+  const bays = computeBays(spec, components);
+  ctx.strokeStyle = "rgba(142,182,214,0.25)";
+  ctx.setLineDash([4, 4]);
+  for (const b of bays) {
+    const bx = x0 + b.left * scale;
+    ctx.beginPath();
+    ctx.moveTo(bx, y0 + inset);
+    ctx.lineTo(bx, y0 + rh - inset);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
   for (const c of components) {
     if (c.type === "shelf") {
       const y = y0 + rh - Number(c.yFromBottom) * scale;
       const th = Math.max(4, Number(c.thickness) * scale);
+      const shelfW = (Number(c.width) || W - 36) * scale;
+      const shelfX = c.xFromLeft != null ? x0 + Number(c.xFromLeft) * scale : x0 + inset;
+      const drawW = c.xFromLeft != null ? shelfW : rw - inset * 2;
       ctx.fillStyle = c._dragging ? "#d4894a" : finish.color;
-      ctx.fillRect(x0 + inset, y - th / 2, rw - inset * 2, th);
+      ctx.fillRect(shelfX, y - th / 2, drawW, th);
+      // Lock indicator when snapped
+      if (c.locked || c.snapped) {
+        ctx.strokeStyle = "#6ecf8e";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(shelfX - 1, y - th / 2 - 1, drawW + 2, th + 2);
+        ctx.fillStyle = "#6ecf8e";
+        ctx.beginPath();
+        ctx.arc(shelfX + drawW - 8, y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.fillStyle = "#e8ecef";
       ctx.font = "10px IBM Plex Mono, monospace";
-      ctx.fillText(`${c.yFromBottom}`, x0 + rw + 6, y + 3);
-      hits.push({ id: c.id, type: "shelf", x: x0 + inset, y: y - th / 2 - 6, w: rw - inset * 2, h: th + 12 });
+      ctx.fillText(`${c.yFromBottom}${c.locked ? " · lock" : ""}`, x0 + rw + 6, y + 3);
+      hits.push({
+        id: c.id,
+        type: "shelf",
+        x: shelfX,
+        y: y - th / 2 - 6,
+        w: drawW,
+        h: th + 12,
+      });
     }
     if (c.type === "drawer") {
       const y = y0 + rh - (Number(c.yFromBottom) + Number(c.height)) * scale;
@@ -290,7 +395,7 @@ export function drawElevation2d(canvas, spec, components = []) {
   ctx.fillStyle = "#9aa5b1";
   ctx.font = "12px IBM Plex Mono, monospace";
   ctx.textAlign = "center";
-  ctx.fillText(`${W} ${spec.unit || "mm"} · drag shelves/drawers`, x0 + rw / 2, y0 + rh + 22);
+  ctx.fillText(`${W} ${spec.unit || "mm"} · drag shelves · green = snapped`, x0 + rw / 2, y0 + rh + 22);
   ctx.save();
   ctx.translate(x0 - 20, y0 + rh / 2);
   ctx.rotate(-Math.PI / 2);
@@ -298,7 +403,7 @@ export function drawElevation2d(canvas, spec, components = []) {
   ctx.restore();
   ctx.textAlign = "left";
 
-  return { x0, y0, scale, rw, rh, W, H, hits };
+  return { x0, y0, scale, rw, rh, W, H, hits, bays };
 }
 
 /**
@@ -333,7 +438,7 @@ export function bindDesign2dDrag(canvas, getState, onChange) {
 
   const onMove = (e) => {
     if (!drag) return;
-    const { layout, components } = getState();
+    const { layout, components, spec } = getState();
     if (!layout) return;
     const p = pos(e);
     const comp = components.find((c) => c.id === drag.id);
@@ -343,12 +448,24 @@ export function bindDesign2dDrag(canvas, getState, onChange) {
       let yFromBottom = Number(drag.origin.yFromBottom) + dy;
       yFromBottom = Math.max(20, Math.min(layout.H - 40, yFromBottom));
       comp.yFromBottom = Math.round(yFromBottom);
+      if (drag.type === "shelf" && spec) {
+        // Horizontal position → bay assignment + snap/lock
+        const carcassX = (p.x - layout.x0) / layout.scale;
+        comp.bayCenterX = carcassX;
+        applyShelfBayAndSnap(comp, spec, components, { snapThreshold: 14 / layout.scale });
+      }
     }
     if (drag.type === "partition") {
       const dx = (p.x - drag.startX) / layout.scale;
       let xFromLeft = Number(drag.origin.xFromLeft) + dx;
       xFromLeft = Math.max(40, Math.min(layout.W - 40, xFromLeft));
       comp.xFromLeft = Math.round(xFromLeft);
+      // Re-fit shelves in bays after partition move
+      if (spec) {
+        components
+          .filter((c) => c.type === "shelf")
+          .forEach((s) => applyShelfBayAndSnap(s, spec, components));
+      }
     }
     onChange(components, false);
   };

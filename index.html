@@ -108,6 +108,7 @@
       </div>
       <nav class="top-nav" aria-label="Primary" id="top-nav">
         <button type="button" class="nav-btn" data-view="ops" data-roles="admin,staff">Ops</button>
+        <button type="button" class="nav-btn" data-view="configure" data-roles="admin,staff,b2b,b2c">Configurator</button>
         <button type="button" class="nav-btn" data-view="design" data-roles="admin,staff,b2b,b2c">Design</button>
         <button type="button" class="nav-btn" data-view="portal" data-roles="admin,staff,b2b,b2c">Portal</button>
         <button type="button" class="nav-btn active" data-view="planner" data-roles="admin,staff">Cut Planner</button>
@@ -322,15 +323,26 @@
           </div>
 
           <div data-ops-pane="pricing" hidden>
-            <h2 class="section-title">Master pricing</h2>
-            <p class="hint">Baseline + dimension bands + finishes + hardware. Saved rules power Design Studio &amp; quotations.</p>
+            <h2 class="section-title">Admin pricing panel</h2>
+            <p class="hint">Main Admin only. Base models, dimension matrices (brackets + per-unit), boards, finishes, hardware brands. Rule unit drives all matrices.</p>
             <form id="pricing-form" class="biz-form">
-              <label class="field"><span>Base price ₹</span><input type="number" name="basePrice" id="price-base" required /></label>
-              <label class="field mt"><span>Rule unit</span>
-                <select name="unit" id="price-unit"><option value="mm">mm</option><option value="in">inches</option></select>
+              <label class="field"><span>Fallback base price ₹</span><input type="number" name="basePrice" id="price-base" required /></label>
+              <label class="field mt"><span>Matrix unit</span>
+                <select name="unit" id="price-unit">
+                  <option value="in">Inches</option>
+                  <option value="mm">mm</option>
+                  <option value="cm">cm</option>
+                </select>
               </label>
-              <label class="field mt"><span>Height bands (min,max,add) one per line</span>
-                <textarea name="heightBandsText" id="price-height-bands" rows="4" placeholder="1778,2032,0&#10;2032,2134,800"></textarea>
+
+              <h3 class="section-title mt-lg">Base models (id,label,basePrice,doors,W,H,D)</h3>
+              <label class="field"><span>One per line</span>
+                <textarea name="baseModelsText" id="price-base-models" rows="5" placeholder="wardrobe_3,3-Door Wardrobe,8500,3,54,84,18"></textarea>
+              </label>
+
+              <h3 class="section-title mt-lg">Dimensional brackets</h3>
+              <label class="field mt"><span>Height bands (min,max,add)</span>
+                <textarea name="heightBandsText" id="price-height-bands" rows="4"></textarea>
               </label>
               <label class="field mt"><span>Width bands</span>
                 <textarea name="widthBandsText" id="price-width-bands" rows="3"></textarea>
@@ -338,16 +350,45 @@
               <label class="field mt"><span>Depth bands</span>
                 <textarea name="depthBandsText" id="price-depth-bands" rows="3"></textarea>
               </label>
+
+              <h3 class="section-title mt-lg">Per-unit over standard</h3>
+              <div class="field-row mt">
+                <label class="field"><span>Depth std</span><input type="number" name="depthStd" id="price-depth-std" step="any" /></label>
+                <label class="field"><span>₹ / unit</span><input type="number" name="depthRate" id="price-depth-rate" /></label>
+              </div>
+              <label class="checkbox-field mt"><input type="checkbox" name="depthPerEnabled" id="price-depth-enabled" checked /><span>Enable depth per-unit</span></label>
+              <div class="field-row mt">
+                <label class="field"><span>Height std</span><input type="number" name="heightStd" id="price-height-std" step="any" /></label>
+                <label class="field"><span>₹ / unit</span><input type="number" name="heightRate" id="price-height-rate" /></label>
+              </div>
+              <label class="checkbox-field mt"><input type="checkbox" name="heightPerEnabled" id="price-height-enabled" checked /><span>Enable height per-unit</span></label>
+              <div class="field-row mt">
+                <label class="field"><span>Width std</span><input type="number" name="widthStd" id="price-width-std" step="any" /></label>
+                <label class="field"><span>₹ / unit</span><input type="number" name="widthRate" id="price-width-rate" /></label>
+              </div>
+              <label class="checkbox-field mt"><input type="checkbox" name="widthPerEnabled" id="price-width-enabled" checked /><span>Enable width per-unit</span></label>
+
+              <h3 class="section-title mt-lg">Materials / boards (id,label,flatAdd,perSqFt)</h3>
+              <label class="field"><span>Particle / plywood / multiwood</span>
+                <textarea name="materialsText" id="price-materials" rows="4" placeholder="pb17,17 mm Particle Board,0,42&#10;ply18,18 mm Plywood,2500,95&#10;mw17,17 mm Multiwood,1800,72"></textarea>
+              </label>
+
               <label class="field mt"><span>Finishes (id,label,add)</span>
                 <textarea name="finishesText" id="price-finishes" rows="4"></textarea>
               </label>
-              <label class="field mt"><span>Handles (id,label,add)</span>
+
+              <h3 class="section-title mt-lg">Hardware brands (id,label,hinge,channel,handle,softClose)</h3>
+              <label class="field"><span>Hettich / Ebco / Godrej / Häfele…</span>
+                <textarea name="brandsText" id="price-brands" rows="5"></textarea>
+              </label>
+
+              <label class="field mt"><span>Legacy handles (id,label,add)</span>
                 <textarea name="handlesText" id="price-handles" rows="3"></textarea>
               </label>
-              <label class="field mt"><span>Hinges (id,label,add)</span>
+              <label class="field mt"><span>Legacy hinges (id,label,add)</span>
                 <textarea name="hingesText" id="price-hinges" rows="3"></textarea>
               </label>
-              <label class="field mt"><span>Soft-close package ₹</span><input type="number" name="softCloseAdd" id="price-softclose" /></label>
+              <label class="field mt"><span>Soft-close package ₹ (legacy)</span><input type="number" name="softCloseAdd" id="price-softclose" /></label>
               <label class="field mt"><span>Drawer systems (id,label,add)</span>
                 <textarea name="drawersText" id="price-drawers" rows="3"></textarea>
               </label>
@@ -491,7 +532,7 @@
           <div data-ops-pane="pricing" hidden>
             <h2 class="section-title">Live price preview</h2>
             <div id="pricing-preview" class="biz-card">
-              <p class="muted">Open Design Studio or adjust rules, then refresh.</p>
+              <p class="muted">Open Configurator or Design Studio, then refresh.</p>
             </div>
             <button type="button" id="pricing-preview-btn" class="btn mt">Preview from Design Studio</button>
           </div>
@@ -520,6 +561,80 @@
             <div id="staff-otp-list" class="biz-list"></div>
             <p id="last-staff-otp" class="hint mt" role="status"></p>
           </div>
+        </section>
+      </section>
+
+      <!-- CUSTOMER CONFIGURATOR -->
+      <section id="view-configure" class="view">
+        <aside class="panel inputs-panel cfg-side">
+          <h2 class="section-title">Furniture configurator</h2>
+          <p class="hint">Step-by-step customization with live pricing. Switch units anytime — dimensions convert automatically.</p>
+
+          <div class="cfg-steps" role="tablist">
+            <button type="button" class="cfg-step-btn active" data-cfg-step-btn="1">1 Model</button>
+            <button type="button" class="cfg-step-btn" data-cfg-step-btn="2">2 Units</button>
+            <button type="button" class="cfg-step-btn" data-cfg-step-btn="3">3 Size</button>
+            <button type="button" class="cfg-step-btn" data-cfg-step-btn="4">4 Shelves</button>
+            <button type="button" class="cfg-step-btn" data-cfg-step-btn="5">5 Material</button>
+            <button type="button" class="cfg-step-btn" data-cfg-step-btn="6">6 Finish</button>
+            <button type="button" class="cfg-step-btn" data-cfg-step-btn="7">7 Hardware</button>
+          </div>
+
+          <div data-cfg-step="1">
+            <label class="field mt"><span>Base model</span><select id="cfg-model"></select></label>
+          </div>
+          <div data-cfg-step="2" hidden>
+            <label class="field mt"><span>Preferred unit</span><select id="cfg-unit"></select></label>
+            <p class="hint">Inches, mm, or cm — all prices stay accurate after conversion.</p>
+          </div>
+          <div data-cfg-step="3" hidden>
+            <div class="field-row mt">
+              <label class="field"><span>Width (<span data-cfg-unit-label>in</span>)</span><input type="number" id="cfg-w" step="any" /></label>
+              <label class="field"><span>Height (<span data-cfg-unit-label>in</span>)</span><input type="number" id="cfg-h" step="any" /></label>
+              <label class="field"><span>Depth (<span data-cfg-unit-label>in</span>)</span><input type="number" id="cfg-d" step="any" /></label>
+            </div>
+          </div>
+          <div data-cfg-step="4" hidden>
+            <p class="hint">Drag shelves between dividers — they auto-size to the bay and snap with a green lock.</p>
+            <div class="settings-actions mt">
+              <button type="button" class="btn btn-sm" id="cfg-add-shelf">+ Shelf</button>
+              <button type="button" class="btn btn-sm" id="cfg-add-partition">+ Partition</button>
+              <button type="button" class="btn btn-sm" id="cfg-add-drawer">+ Drawer</button>
+            </div>
+          </div>
+          <div data-cfg-step="5" hidden>
+            <label class="field mt"><span>Board / material</span><select id="cfg-material"></select></label>
+          </div>
+          <div data-cfg-step="6" hidden>
+            <label class="field mt"><span>Lamination / finish</span><select id="cfg-finish"></select></label>
+          </div>
+          <div data-cfg-step="7" hidden>
+            <label class="field mt"><span>Hardware brand</span><select id="cfg-brand"></select></label>
+            <label class="checkbox-field mt"><input type="checkbox" id="cfg-softclose" checked /><span>Soft-close package</span></label>
+          </div>
+
+          <div class="settings-actions mt">
+            <button type="button" class="btn" id="cfg-prev">Back</button>
+            <button type="button" class="btn btn-primary" id="cfg-next">Next</button>
+          </div>
+
+          <div class="biz-card mt cfg-price-card">
+            <strong>Live total</strong>
+            <div id="cfg-price-total" class="stat-value">—</div>
+            <div id="cfg-price-breakdown" class="cfg-breakdown"></div>
+          </div>
+
+          <h3 class="section-title mt-lg">Order summary</h3>
+          <div id="cfg-summary"></div>
+          <div class="settings-actions mt">
+            <button type="button" class="btn btn-primary btn-block" id="cfg-pdf">Download PDF receipt</button>
+            <button type="button" class="btn btn-block" id="cfg-print">Print order summary</button>
+          </div>
+        </aside>
+        <section class="panel canvas-panel">
+          <h3 class="section-title">Interactive elevation</h3>
+          <p class="hint">Shelves snap between partitions. Green outline = locked snap.</p>
+          <canvas id="cfg-canvas" class="design-canvas cfg-canvas"></canvas>
         </section>
       </section>
 

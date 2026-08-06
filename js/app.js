@@ -33,6 +33,7 @@ import {
   showPortalView,
   refreshDesignStudio,
 } from "./biz-ui.js";
+import { initConfigurator, refreshConfigurator } from "./configurator.js";
 import { recordCutWaste } from "./biz-db.js";
 
 /** @type {import('./db.js').SavedLayout | null} */
@@ -53,6 +54,7 @@ const els = {
   viewLibrary: document.getElementById("view-library"),
   viewMaster: document.getElementById("view-master"),
   viewOps: document.getElementById("view-ops"),
+  viewConfigure: document.getElementById("view-configure"),
   viewDesign: document.getElementById("view-design"),
   viewPortal: document.getElementById("view-portal"),
   authScreen: document.getElementById("auth-screen"),
@@ -518,6 +520,7 @@ function switchView(name) {
     library: els.viewLibrary,
     master: els.viewMaster,
     ops: els.viewOps,
+    configure: els.viewConfigure,
     design: els.viewDesign,
     portal: els.viewPortal,
   };
@@ -533,6 +536,7 @@ function switchView(name) {
   if (name === "master") showMasterView("products");
   if (name === "ops") showOpsView("crm");
   if (name === "design") refreshDesignStudio();
+  if (name === "configure") refreshConfigurator();
   if (name === "portal") {
     const start = session?.role === "b2b" ? "quotes" : "offers";
     showPortalView(session && isStaffRole(session.role) ? "offers" : start);
@@ -564,7 +568,7 @@ function applyRoleChrome(session) {
   const secTab = document.getElementById("ops-security-tab");
   if (secTab) secTab.hidden = session.role !== "admin";
   const pricingTab = document.getElementById("ops-pricing-tab");
-  if (pricingTab) pricingTab.hidden = session.role !== "admin" && session.role !== "staff";
+  if (pricingTab) pricingTab.hidden = session.role !== "admin";
   const b2bTab = document.getElementById("ops-b2b-tab");
   if (b2bTab) b2bTab.hidden = session.role !== "admin";
 }
@@ -932,6 +936,8 @@ function bind() {
     onToast: toast,
     onSendToPlanner: receivePartsFromMaster,
   });
+
+  initConfigurator({ onToast: toast });
 
   initAuth().then(async (session) => {
     await refreshAuthPanels();

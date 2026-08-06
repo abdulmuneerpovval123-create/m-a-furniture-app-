@@ -1349,6 +1349,62 @@ button {
   padding: 0.85rem 1rem;
 }
 
+.cfg-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.75rem;
+}
+
+.cfg-step-btn {
+  font-size: 0.72rem;
+  font-family: var(--mono);
+  padding: 0.35rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.cfg-step-btn.active {
+  border-color: var(--accent, #c4783a);
+  color: var(--text);
+  background: rgba(196, 120, 58, 0.12);
+}
+
+.cfg-price-card .stat-value {
+  font-size: 1.6rem;
+  margin: 0.35rem 0;
+}
+
+.cfg-breakdown {
+  max-height: 220px;
+  overflow: auto;
+}
+
+.cfg-price-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.82rem;
+}
+
+.cfg-canvas {
+  width: 100%;
+  min-height: 480px;
+  height: min(70vh, 640px);
+  border-radius: var(--radius);
+  border: 1px solid var(--line-soft);
+}
+
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+
 .lib-thumb {
   width: 100%;
   max-width: 160px;

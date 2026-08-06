@@ -329,6 +329,12 @@ function bindForms() {
       await savePricingRules(rules);
       toast("Pricing rules saved.");
       renderPricingPreview();
+      try {
+        const { refreshConfigurator } = await import("./configurator.js");
+        await refreshConfigurator();
+      } catch {
+        /* configurator optional */
+      }
     } catch (err) {
       toast(err.message || "Pricing save failed.");
     }
@@ -611,16 +617,105 @@ function formToPricingRules(form) {
   const fd = new FormData(form);
   return {
     basePrice: Number(fd.get("basePrice")) || 0,
-    unit: fd.get("unit") || "mm",
+    unit: fd.get("unit") || "in",
+    baseModels: parseBaseModels(fd.get("baseModelsText")),
     heightBands: parseBands(fd.get("heightBandsText")),
     widthBands: parseBands(fd.get("widthBandsText")),
     depthBands: parseBands(fd.get("depthBandsText")),
+    depthPerUnit: {
+      enabled: fd.get("depthPerEnabled") === "on",
+      standard: Number(fd.get("depthStd")) || 0,
+      rate: Number(fd.get("depthRate")) || 0,
+      label: "Depth per unit",
+    },
+    heightPerUnit: {
+      enabled: fd.get("heightPerEnabled") === "on",
+      standard: Number(fd.get("heightStd")) || 0,
+      rate: Number(fd.get("heightRate")) || 0,
+      label: "Height per unit",
+    },
+    widthPerUnit: {
+      enabled: fd.get("widthPerEnabled") === "on",
+      standard: Number(fd.get("widthStd")) || 0,
+      rate: Number(fd.get("widthRate")) || 0,
+      label: "Width per unit",
+    },
+    materials: parseMaterials(fd.get("materialsText")),
     finishes: parseAddons(fd.get("finishesText")),
+    hardwareBrands: parseBrands(fd.get("brandsText")),
     handles: parseAddons(fd.get("handlesText")),
     hinges: parseAddons(fd.get("hingesText")),
     softCloseAdd: Number(fd.get("softCloseAdd")) || 0,
     drawerSystems: parseAddons(fd.get("drawersText")),
   };
+}
+
+function parseBaseModels(text) {
+  return String(text || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [id, label, basePrice, doors, defaultW, defaultH, defaultD] = line.split(",").map((s) => s.trim());
+      return {
+        id,
+        label: label || id,
+        basePrice: Number(basePrice) || 0,
+        doors: Number(doors) || 2,
+        defaultW: Number(defaultW) || 36,
+        defaultH: Number(defaultH) || 84,
+        defaultD: Number(defaultD) || 18,
+        unit: "in",
+      };
+    })
+    .filter((r) => r.id);
+}
+
+function parseMaterials(text) {
+  return String(text || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [id, label, add, perSqFt] = line.split(",").map((s) => s.trim());
+      return { id, label: label || id, add: Number(add) || 0, perSqFt: Number(perSqFt) || 0 };
+    })
+    .filter((r) => r.id);
+}
+
+function parseBrands(text) {
+  return String(text || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [id, label, hingeEach, channelEach, handleEach, softCloseAdd] = line.split(",").map((s) => s.trim());
+      return {
+        id,
+        label: label || id,
+        hingeEach: Number(hingeEach) || 0,
+        channelEach: Number(channelEach) || 0,
+        handleEach: Number(handleEach) || 0,
+        softCloseAdd: Number(softCloseAdd) || 0,
+      };
+    })
+    .filter((r) => r.id);
+}
+
+function baseModelsToText(rows) {
+  return (rows || [])
+    .map((r) => `${r.id},${r.label},${r.basePrice},${r.doors},${r.defaultW},${r.defaultH},${r.defaultD}`)
+    .join("\n");
+}
+
+function materialsToText(rows) {
+  return (rows || []).map((r) => `${r.id},${r.label},${r.add},${r.perSqFt || 0}`).join("\n");
+}
+
+function brandsToText(rows) {
+  return (rows || [])
+    .map((r) => `${r.id},${r.label},${r.hingeEach},${r.channelEach},${r.handleEach},${r.softCloseAdd}`)
+    .join("\n");
 }
 
 async function priceFromDesignStudio(extra = {}) {
@@ -640,6 +735,7 @@ async function priceFromDesignStudio(extra = {}) {
       drawerSystem: drawerCount ? "softclose" : "standard",
       discountPct,
       libraryAddons: spec.libraryAddons || [],
+      // Design Studio may not pick base model / brand — engine falls back to legacy fields
     },
     rules
   );
@@ -651,12 +747,28 @@ async function renderPricing() {
     const el = document.getElementById(id);
     if (el) el.value = val;
   };
+  const setCheck = (id, on) => {
+    const el = document.getElementById(id);
+    if (el) el.checked = !!on;
+  };
   set("price-base", rules.basePrice);
   set("price-unit", rules.unit);
+  set("price-base-models", baseModelsToText(rules.baseModels));
   set("price-height-bands", bandsToText(rules.heightBands));
   set("price-width-bands", bandsToText(rules.widthBands));
   set("price-depth-bands", bandsToText(rules.depthBands));
+  set("price-depth-std", rules.depthPerUnit?.standard ?? 18);
+  set("price-depth-rate", rules.depthPerUnit?.rate ?? 0);
+  setCheck("price-depth-enabled", rules.depthPerUnit?.enabled !== false);
+  set("price-height-std", rules.heightPerUnit?.standard ?? 80);
+  set("price-height-rate", rules.heightPerUnit?.rate ?? 0);
+  setCheck("price-height-enabled", rules.heightPerUnit?.enabled !== false);
+  set("price-width-std", rules.widthPerUnit?.standard ?? 36);
+  set("price-width-rate", rules.widthPerUnit?.rate ?? 0);
+  setCheck("price-width-enabled", rules.widthPerUnit?.enabled !== false);
+  set("price-materials", materialsToText(rules.materials));
   set("price-finishes", addonsToText(rules.finishes));
+  set("price-brands", brandsToText(rules.hardwareBrands));
   set("price-handles", addonsToText(rules.handles));
   set("price-hinges", addonsToText(rules.hinges));
   set("price-softclose", rules.softCloseAdd);
@@ -1505,7 +1617,7 @@ function bindDesigner() {
     disposeDesignDrag?.();
     disposeDesignDrag = bindDesign2dDrag(
       canvas,
-      () => ({ layout: design2dLayout, components: designComponents }),
+      () => ({ layout: design2dLayout, components: designComponents, spec: lastDesignSpec || quickDesignSpecFor2d() }),
       (comps, done) => {
         designComponents = comps;
         // Keep doors open while inspecting / editing interiors

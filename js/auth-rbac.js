@@ -31,22 +31,22 @@ const ROLE_META = {
   admin: {
     label: "Main Admin",
     portal: "ops",
-    nav: ["planner", "library", "master", "ops", "design", "portal"],
+    nav: ["planner", "library", "master", "ops", "configure", "design", "portal"],
   },
   staff: {
     label: "Staff",
     portal: "ops",
-    nav: ["planner", "library", "master", "ops", "design"],
+    nav: ["planner", "library", "master", "ops", "configure", "design"],
   },
   b2b: {
     label: "B2B dealer",
     portal: "portal",
-    nav: ["portal", "design"],
+    nav: ["portal", "configure", "design"],
   },
   b2c: {
     label: "B2C customer",
     portal: "portal",
-    nav: ["portal", "design"],
+    nav: ["portal", "configure", "design"],
   },
 };
 
