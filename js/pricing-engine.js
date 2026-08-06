@@ -182,6 +182,14 @@ export function calculateFurniturePrice(input, rules) {
     breakdown.push({ label: `Drawer system ×${drawerCount}`, amount: amt });
   }
 
+  const libraryAddons = Array.isArray(input.libraryAddons) ? input.libraryAddons : [];
+  for (const a of libraryAddons) {
+    const amt = Number(a.amount) || 0;
+    if (!amt) continue;
+    total += amt;
+    breakdown.push({ label: a.label || "Library material", amount: amt });
+  }
+
   const discountPct = Number(input.discountPct) || 0;
   if (discountPct > 0) {
     const disc = Math.round(total * (discountPct / 100));

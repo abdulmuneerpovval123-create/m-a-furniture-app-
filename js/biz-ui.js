@@ -33,6 +33,12 @@ import {
   saveB2bProfile,
   findUserByEmail,
   saveUser,
+  listLibraryItems,
+  saveLibraryItem,
+  deleteLibraryItem,
+  getLibraryItem,
+  ensureLibrarySeed,
+  LIBRARY_CATEGORIES,
 } from "./biz-db.js";
 import {
   getSession,
@@ -57,7 +63,12 @@ import {
   hardwareSpec,
   bindDesign2dDrag,
 } from "./designer.js";
-import { mountCabinet3d, disposeCabinet3d } from "./design-3d.js";
+import {
+  mountCabinet3d,
+  disposeCabinet3d,
+  getPreferredDoorsOpen,
+  setPreferredDoorsOpen,
+} from "./design-3d.js";
 import {
   getPricingRules,
   savePricingRules,
@@ -76,11 +87,18 @@ let opsTab = "crm";
 let portalTab = "offers";
 /** @type {object[]} */
 let designComponents = [];
-/** @type {ReturnType<typeof mountCabinet3d> | null} */
+/** @type {Awaited<ReturnType<typeof mountCabinet3d>> | null} */
 let design3dApi = null;
 /** @type {ReturnType<typeof drawElevation2d>} */
 let design2dLayout = null;
 let disposeDesignDrag = null;
+let design3dMountToken = 0;
+/** @type {string} */
+let pendingLibImageData = "";
+/** @type {string} */
+let pendingLibImageName = "";
+/** @type {object | null} */
+let lastDesignSpec = null;
 
 export function initBizUi(opts = {}) {
   toast = opts.onToast || toast;
@@ -89,6 +107,7 @@ export function initBizUi(opts = {}) {
   bindPortalTabs();
   bindDesigner();
   bindForms();
+  ensureLibrarySeed().then(() => populateDesignLibrarySelects()).catch(() => {});
 }
 
 export async function showOpsView(tab = opsTab) {
@@ -106,6 +125,7 @@ export async function showOpsView(tab = opsTab) {
   if (tab === "waste") await renderWaste();
   if (tab === "orders") await renderOrders();
   if (tab === "pricing") await renderPricing();
+  if (tab === "library") await renderLibrary();
   if (tab === "b2b") await renderB2bAccess();
   if (tab === "security") await renderSecurity();
 }
@@ -386,6 +406,173 @@ function bindForms() {
       toast(err.message || "Credential update failed.");
     }
   });
+
+  document.getElementById("library-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await saveLibraryItem({
+        id: fd.get("id") || undefined,
+        name: fd.get("name"),
+        category: fd.get("category"),
+        color: fd.get("color"),
+        metadata: fd.get("metadata"),
+        priceAdd: fd.get("priceAdd"),
+        handleStyle: fd.get("handleStyle"),
+        imageData: pendingLibImageData || undefined,
+        imageName: pendingLibImageName || undefined,
+      });
+      e.target.reset();
+      const idField = e.target.querySelector('[name="id"]');
+      if (idField) idField.value = "";
+      pendingLibImageData = "";
+      pendingLibImageName = "";
+      const preview = document.getElementById("lib-image-preview");
+      if (preview) {
+        preview.hidden = true;
+        preview.innerHTML = "";
+      }
+      toast("Library item saved.");
+      await renderLibrary();
+      await populateDesignLibrarySelects();
+    } catch (err) {
+      toast(err.message || "Library save failed.");
+    }
+  });
+
+  document.getElementById("lib-image-input")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      pendingLibImageData = await fileToDataUrl(file);
+      pendingLibImageName = file.name;
+      const preview = document.getElementById("lib-image-preview");
+      if (preview) {
+        preview.hidden = false;
+        preview.innerHTML = `<img alt="" src="${pendingLibImageData}" />`;
+      }
+    } catch {
+      toast("Could not read image.");
+    }
+  });
+
+  document.getElementById("lib-category")?.addEventListener("change", (e) => {
+    const wrap = document.getElementById("lib-handle-style-wrap");
+    if (wrap) wrap.hidden = e.target.value !== "hardware_handle";
+  });
+
+  document.getElementById("lib-filter")?.addEventListener("change", () => renderLibrary());
+}
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+function libraryCategoryLabel(id) {
+  return LIBRARY_CATEGORIES.find((c) => c.id === id)?.label || id;
+}
+
+async function renderLibrary() {
+  const el = document.getElementById("library-list");
+  if (!el) return;
+  await ensureLibrarySeed();
+  const filter = document.getElementById("lib-filter")?.value || "";
+  const rows = await listLibraryItems(filter);
+  el.innerHTML = rows.length
+    ? rows
+        .map((item) => {
+          const bg = item.imageData
+            ? `background-image:url(${item.imageData})`
+            : `background-color:${escapeHtml(item.color || "#888")}`;
+          return `<article class="biz-card">
+            <header>
+              <strong><span class="lib-swatch" style="background:${escapeHtml(item.color || "#888")}"></span>${escapeHtml(item.name)}</strong>
+              <span class="pill">${escapeHtml(libraryCategoryLabel(item.category))}</span>
+            </header>
+            <div class="lib-card-preview" style="${bg}"></div>
+            <p class="muted">${escapeHtml(item.metadata || "No metadata")}</p>
+            <p>Add-on ${formatInr(item.priceAdd || 0)}${item.handleStyle ? ` · style ${escapeHtml(item.handleStyle)}` : ""}</p>
+            <div class="biz-card-actions">
+              <button type="button" class="btn btn-sm" data-lib-edit="${item.id}">Edit</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-lib-del="${item.id}">Delete</button>
+            </div>
+          </article>`;
+        })
+        .join("")
+    : `<p class="muted">No library items yet. Add Main Sheet, Back Sheet, Handles, or Edge Banding.</p>`;
+
+  el.querySelectorAll("[data-lib-edit]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const item = await getLibraryItem(btn.dataset.libEdit);
+      const form = document.getElementById("library-form");
+      if (!item || !form) return;
+      const set = (name, val) => {
+        const el = form.querySelector(`[name="${name}"]`);
+        if (el) el.value = val ?? "";
+      };
+      set("id", item.id);
+      set("name", item.name);
+      set("category", item.category);
+      set("color", item.color || "#8b5a2b");
+      set("metadata", item.metadata || "");
+      set("priceAdd", item.priceAdd || 0);
+      set("handleStyle", item.handleStyle || "");
+      const wrap = document.getElementById("lib-handle-style-wrap");
+      if (wrap) wrap.hidden = item.category !== "hardware_handle";
+      pendingLibImageData = item.imageData || "";
+      pendingLibImageName = item.imageName || "";
+      const preview = document.getElementById("lib-image-preview");
+      if (preview) {
+        if (item.imageData) {
+          preview.hidden = false;
+          preview.innerHTML = `<img alt="" src="${item.imageData}" />`;
+        } else {
+          preview.hidden = true;
+          preview.innerHTML = "";
+        }
+      }
+      toast("Editing library item — save to update.");
+    });
+  });
+
+  el.querySelectorAll("[data-lib-del]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Delete this library item?")) return;
+      await deleteLibraryItem(btn.dataset.libDel);
+      toast("Library item deleted.");
+      await renderLibrary();
+      await populateDesignLibrarySelects();
+    });
+  });
+}
+
+async function populateDesignLibrarySelects() {
+  const mains = await listLibraryItems("main_sheet");
+  const backs = await listLibraryItems("back_sheet");
+  const handles = await listLibraryItems("hardware_handle");
+  fillLibSelect("des-main-sheet", mains, "Default finish");
+  fillLibSelect("des-back-sheet", backs, "Default back");
+  fillLibSelect("des-handle-lib", handles, "Use handle type below");
+}
+
+function fillLibSelect(id, rows, emptyLabel) {
+  const sel = document.getElementById(id);
+  if (!sel) return;
+  const current = sel.value;
+  sel.innerHTML =
+    `<option value="">${escapeHtml(emptyLabel)}</option>` +
+    rows
+      .map(
+        (r) =>
+          `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}${r.imageData ? " · img" : ""}</option>`
+      )
+      .join("");
+  if (current && [...sel.options].some((o) => o.value === current)) sel.value = current;
 }
 
 function parseBands(text) {
@@ -437,7 +624,7 @@ function formToPricingRules(form) {
 }
 
 async function priceFromDesignStudio(extra = {}) {
-  const spec = readDesignSpec();
+  const spec = await readDesignSpec();
   const session = getSession();
   const drawerCount = designComponents.filter((c) => c.type === "drawer").length;
   let discountPct = Number(extra.discountPct) || 0;
@@ -452,6 +639,7 @@ async function priceFromDesignStudio(extra = {}) {
       softClose: spec.hingeType === "softclose",
       drawerSystem: drawerCount ? "softclose" : "standard",
       discountPct,
+      libraryAddons: spec.libraryAddons || [],
     },
     rules
   );
@@ -971,21 +1159,78 @@ async function renderPortalQuotes() {
     : `<p class="muted">No dealer quotations yet — ask sales to issue one in Ops.</p>`;
 }
 
-function readDesignSpec() {
+async function readDesignSpec() {
   const finishSel = document.getElementById("des-finish");
   const finishId = finishSel?.value || "oak";
   const finishMeta = finishPresets().find((f) => f.id === finishId);
-  return {
+
+  const mainId = document.getElementById("des-main-sheet")?.value || "";
+  const backId = document.getElementById("des-back-sheet")?.value || "";
+  const handleLibId = document.getElementById("des-handle-lib")?.value || "";
+  const [mainItem, backItem, handleItem] = await Promise.all([
+    mainId ? getLibraryItem(mainId) : null,
+    backId ? getLibraryItem(backId) : null,
+    handleLibId ? getLibraryItem(handleLibId) : null,
+  ]);
+
+  const handleType =
+    handleItem?.handleStyle || document.getElementById("des-handle")?.value || "profile";
+
+  const libraryAddons = [];
+  for (const item of [mainItem, backItem, handleItem]) {
+    if (item?.priceAdd) {
+      libraryAddons.push({
+        label: item.name,
+        amount: Number(item.priceAdd) || 0,
+      });
+    }
+  }
+
+  lastDesignSpec = {
     width: Number(document.getElementById("des-w")?.value) || 600,
     height: Number(document.getElementById("des-h")?.value) || 720,
     depth: Number(document.getElementById("des-d")?.value) || 450,
     unit: document.getElementById("des-unit")?.value || "mm",
-    handleType: document.getElementById("des-handle")?.value || "profile",
+    handleType,
     hingeType: document.getElementById("des-hinge")?.value || "overlay",
     finishId,
     finish: finishMeta?.label || finishId,
     materialSpec: document.getElementById("des-material")?.value || "",
     doors: Number(document.getElementById("des-doors")?.value) || 2,
+    components: designComponents,
+    mainSheetId: mainId,
+    backSheetId: backId,
+    handleLibId,
+    mainSheetImage: mainItem?.imageData || "",
+    mainSheetColor: mainItem?.color || "",
+    backSheetImage: backItem?.imageData || "",
+    backSheetColor: backItem?.color || "",
+    handleImage: handleItem?.imageData || "",
+    handleColor: handleItem?.color || "",
+    libraryAddons,
+  };
+  return lastDesignSpec;
+}
+
+function quickDesignSpecFor2d() {
+  if (lastDesignSpec) {
+    return {
+      ...lastDesignSpec,
+      width: Number(document.getElementById("des-w")?.value) || lastDesignSpec.width,
+      height: Number(document.getElementById("des-h")?.value) || lastDesignSpec.height,
+      depth: Number(document.getElementById("des-d")?.value) || lastDesignSpec.depth,
+      unit: document.getElementById("des-unit")?.value || lastDesignSpec.unit,
+      doors: Number(document.getElementById("des-doors")?.value) || lastDesignSpec.doors,
+      components: designComponents,
+    };
+  }
+  return {
+    width: Number(document.getElementById("des-w")?.value) || 600,
+    height: Number(document.getElementById("des-h")?.value) || 720,
+    depth: Number(document.getElementById("des-d")?.value) || 450,
+    unit: document.getElementById("des-unit")?.value || "mm",
+    doors: Number(document.getElementById("des-doors")?.value) || 2,
+    finishId: document.getElementById("des-finish")?.value || "oak",
     components: designComponents,
   };
 }
@@ -1035,7 +1280,7 @@ function renderComponentEditor() {
     btn.addEventListener("click", () => {
       designComponents = designComponents.filter((c) => c.id !== btn.dataset.compDel);
       renderComponentEditor();
-      refreshDesignViews();
+      refreshDesignViews(true);
     });
   });
   el.querySelectorAll("[data-comp-field]").forEach((input) => {
@@ -1043,19 +1288,23 @@ function renderComponentEditor() {
       const c = designComponents.find((x) => x.id === input.dataset.compId);
       if (!c) return;
       c[input.dataset.compField] = Number(input.value);
-      refreshDesignViews();
+      refreshDesignViews(true);
     });
   });
 }
 
-function refreshDesignViews(full3d = true) {
-  const spec = readDesignSpec();
+async function refreshDesignViews(full3d = true) {
+  const spec = await readDesignSpec();
   const c2 = document.getElementById("design-2d");
   const c3 = document.getElementById("design-3d");
   if (c2) design2dLayout = drawElevation2d(c2, spec, designComponents);
   if (full3d && c3) {
+    const keepOpen = getPreferredDoorsOpen() || design3dApi?.isDoorsOpen?.();
+    const token = ++design3dMountToken;
     design3dApi?.dispose?.();
-    design3dApi = mountCabinet3d(c3, spec, designComponents);
+    design3dApi = null;
+    const api = await mountCabinet3d(c3, spec, designComponents, { keepDoorsOpen: keepOpen });
+    if (token === design3dMountToken) design3dApi = api;
   }
   const panels = generatePanels(spec, designComponents);
   const bom = document.getElementById("design-bom");
@@ -1083,7 +1332,7 @@ async function updateDesignPrice() {
     totalEl.textContent = formatInr(price.total);
     if (brEl) {
       brEl.innerHTML = price.breakdown
-        .slice(0, 6)
+        .slice(0, 8)
         .map((b) => `${escapeHtml(b.label)}: ${formatInr(b.amount)}`)
         .join(" · ");
     }
@@ -1092,10 +1341,10 @@ async function updateDesignPrice() {
   }
 }
 
-function renderArPane() {
+async function renderArPane() {
   const stage = document.getElementById("ar-stage");
   if (!stage) return;
-  const spec = readDesignSpec();
+  const spec = await readDesignSpec();
   stage.innerHTML = `
     <div class="ar-room">
       <canvas id="ar-canvas" class="design-canvas design-canvas-3d"></canvas>
@@ -1106,7 +1355,7 @@ function renderArPane() {
       </div>
     </div>`;
   const canvas = document.getElementById("ar-canvas");
-  if (canvas) mountCabinet3d(canvas, spec, designComponents);
+  if (canvas) await mountCabinet3d(canvas, spec, designComponents, { keepDoorsOpen: getPreferredDoorsOpen() });
   document.getElementById("ar-refresh")?.addEventListener("click", () => renderArPane());
   document.getElementById("ar-open")?.addEventListener("click", () => {
     if (navigator.xr) toast("WebXR available on this device.");
@@ -1145,38 +1394,60 @@ function bindDesigner() {
     finishSel.value = "walnut";
   }
 
+  populateDesignLibrarySelects();
+
   // Seed one shelf + drawer for empty studio
   if (!designComponents.length) {
-    const spec = readDesignSpec();
-    designComponents = [newComponent("shelf", spec), newComponent("drawer", spec)];
+    readDesignSpec().then((spec) => {
+      if (!designComponents.length) {
+        designComponents = [newComponent("shelf", spec), newComponent("drawer", spec)];
+        renderComponentEditor();
+        refreshDesignViews(true);
+      }
+    });
   }
 
   document.querySelectorAll("[data-add-comp]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      designComponents.push(newComponent(btn.dataset.addComp, readDesignSpec()));
+    btn.addEventListener("click", async () => {
+      const spec = await readDesignSpec();
+      designComponents.push(newComponent(btn.dataset.addComp, spec));
+      setPreferredDoorsOpen(true);
+      design3dApi?.setDoorsOpen?.(true);
       renderComponentEditor();
-      refreshDesignViews();
+      refreshDesignViews(true);
     });
   });
 
-  ["des-w", "des-h", "des-d", "des-unit", "des-handle", "des-hinge", "des-finish", "des-doors", "des-material"].forEach(
-    (id) => {
-      document.getElementById(id)?.addEventListener("change", refreshDesignViews);
-      document.getElementById(id)?.addEventListener("input", () => {
-        clearTimeout(bindDesigner._t);
-        bindDesigner._t = setTimeout(refreshDesignViews, 200);
-      });
-    }
-  );
+  const designFieldIds = [
+    "des-w",
+    "des-h",
+    "des-d",
+    "des-unit",
+    "des-handle",
+    "des-hinge",
+    "des-finish",
+    "des-doors",
+    "des-material",
+    "des-main-sheet",
+    "des-back-sheet",
+    "des-handle-lib",
+  ];
+  designFieldIds.forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", () => refreshDesignViews(true));
+    document.getElementById(id)?.addEventListener("input", () => {
+      clearTimeout(bindDesigner._t);
+      bindDesigner._t = setTimeout(() => refreshDesignViews(true), 200);
+    });
+  });
 
-  document.getElementById("des-refresh")?.addEventListener("click", refreshDesignViews);
+  document.getElementById("des-refresh")?.addEventListener("click", () => refreshDesignViews(true));
   document.getElementById("des-toggle-doors")?.addEventListener("click", () => {
     const open = design3dApi?.toggleDoors?.();
     toast(open ? "Doors opening" : "Doors closing");
   });
 
-  document.getElementById("des-to-planner")?.addEventListener("click", () => {
-    const spec = readDesignSpec();
+  document.getElementById("des-to-planner")?.addEventListener("click", async () => {
+    const spec = await readDesignSpec();
     const panels = generatePanels(spec, designComponents);
     sendToPlanner(panels, {
       jobName: `Custom ${spec.width}×${spec.height}`,
@@ -1187,7 +1458,7 @@ function bindDesigner() {
   });
 
   document.getElementById("des-create-po")?.addEventListener("click", async () => {
-    const spec = readDesignSpec();
+    const spec = await readDesignSpec();
     const session = getSession();
     const c2 = document.getElementById("design-2d");
     const snapshot2d = c2 ? canvasToDataUrl(c2) : "";
@@ -1237,8 +1508,16 @@ function bindDesigner() {
       () => ({ layout: design2dLayout, components: designComponents }),
       (comps, done) => {
         designComponents = comps;
-        refreshDesignViews(!!done);
-        if (done) renderComponentEditor();
+        // Keep doors open while inspecting / editing interiors
+        setPreferredDoorsOpen(true);
+        design3dApi?.setDoorsOpen?.(true);
+        if (!done) {
+          const c2 = document.getElementById("design-2d");
+          if (c2) design2dLayout = drawElevation2d(c2, quickDesignSpecFor2d(), designComponents);
+          return;
+        }
+        refreshDesignViews(true);
+        renderComponentEditor();
       }
     );
   }, 80);
@@ -1246,8 +1525,9 @@ function bindDesigner() {
 }
 
 export async function refreshDesignStudio() {
+  await populateDesignLibrarySelects();
   renderComponentEditor();
-  refreshDesignViews();
+  await refreshDesignViews(true);
   const designs = await listDesigns();
   const el = document.getElementById("saved-designs");
   if (el) {

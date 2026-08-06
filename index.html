@@ -226,6 +226,7 @@
             <button type="button" class="master-tab" data-ops-tab="waste">Waste</button>
             <button type="button" class="master-tab" data-ops-tab="orders">Prod. orders</button>
             <button type="button" class="master-tab" data-ops-tab="pricing" id="ops-pricing-tab">Pricing</button>
+            <button type="button" class="master-tab" data-ops-tab="library">Material lib</button>
             <button type="button" class="master-tab" data-ops-tab="b2b" id="ops-b2b-tab">B2B access</button>
             <button type="button" class="master-tab" data-ops-tab="security" id="ops-security-tab">Security</button>
           </div>
@@ -354,6 +355,40 @@
             </form>
           </div>
 
+          <div data-ops-pane="library" hidden>
+            <h2 class="section-title">Material &amp; hardware library</h2>
+            <p class="hint">Categories: Main Sheet, Back Sheet, Handles, Edge Banding. Upload an image to drive 3D textures.</p>
+            <form id="library-form" class="biz-form">
+              <input type="hidden" name="id" value="" />
+              <label class="field"><span>Name</span><input name="name" required placeholder="Walnut main sheet" /></label>
+              <label class="field mt"><span>Category / group</span>
+                <select name="category" id="lib-category">
+                  <option value="main_sheet">Main Sheet</option>
+                  <option value="back_sheet">Back Sheet</option>
+                  <option value="hardware_handle">Hardware / Handles</option>
+                  <option value="edge_banding">Edge Banding</option>
+                  <option value="other">Other</option>
+                </select>
+              </label>
+              <label class="field mt"><span>Color</span><input name="color" type="color" value="#8b5a2b" /></label>
+              <label class="field mt"><span>Image</span><input name="image" type="file" accept="image/*" id="lib-image-input" /></label>
+              <div id="lib-image-preview" class="lib-thumb mt" hidden></div>
+              <label class="field mt"><span>Metadata</span><textarea name="metadata" rows="2" placeholder="Thickness, brand, SKU…"></textarea></label>
+              <label class="field mt"><span>Price add-on ₹</span><input type="number" name="priceAdd" value="0" /></label>
+              <label class="field mt" id="lib-handle-style-wrap" hidden><span>Handle style (for 3D)</span>
+                <select name="handleStyle">
+                  <option value="">—</option>
+                  <option value="profile">Profile G</option>
+                  <option value="knob">Knob</option>
+                  <option value="bar">Bar</option>
+                  <option value="push">Push</option>
+                  <option value="recessed">Recessed</option>
+                </select>
+              </label>
+              <button type="submit" class="btn btn-primary btn-block mt">Save library item</button>
+            </form>
+          </div>
+
           <div data-ops-pane="b2b" hidden>
             <h2 class="section-title">B2B dealer access</h2>
             <p class="hint">Example: Redwood Furniture — custom login, discount, catalog SKUs, credit limit, permissions.</p>
@@ -460,6 +495,20 @@
             </div>
             <button type="button" id="pricing-preview-btn" class="btn mt">Preview from Design Studio</button>
           </div>
+          <div data-ops-pane="library" hidden>
+            <div class="section-head">
+              <h2 class="section-title">Library items</h2>
+              <select id="lib-filter" class="filter-select">
+                <option value="">All categories</option>
+                <option value="main_sheet">Main Sheet</option>
+                <option value="back_sheet">Back Sheet</option>
+                <option value="hardware_handle">Handles</option>
+                <option value="edge_banding">Edge Banding</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div id="library-list" class="biz-list"></div>
+          </div>
           <div data-ops-pane="b2b" hidden>
             <h2 class="section-title">Dealer profiles</h2>
             <div id="b2b-profile-list" class="biz-list"></div>
@@ -478,7 +527,7 @@
       <section id="view-design" class="view">
         <aside class="panel inputs-panel">
           <h2 class="section-title">2D / 3D Design Studio</h2>
-          <p class="hint">Place shelves, drawers, partitions with exact dimensions. Orbit the 3D view; toggle doors.</p>
+          <p class="hint">Drag shelves/drawers/partitions on 2D. Keep doors open while editing interiors. Left doors swing left; right doors swing right.</p>
           <div class="field-row">
             <label class="field"><span>Width</span><input type="number" id="des-w" value="900" /></label>
             <label class="field"><span>Height</span><input type="number" id="des-h" value="720" /></label>
@@ -492,6 +541,15 @@
           </div>
           <label class="field mt"><span>Finish / texture</span>
             <select id="des-finish"></select>
+          </label>
+          <label class="field mt"><span>Main sheet (library)</span>
+            <select id="des-main-sheet"><option value="">Default finish</option></select>
+          </label>
+          <label class="field mt"><span>Back sheet (library)</span>
+            <select id="des-back-sheet"><option value="">Default back</option></select>
+          </label>
+          <label class="field mt"><span>Handle (library)</span>
+            <select id="des-handle-lib"><option value="">Use handle type below</option></select>
           </label>
           <label class="field mt"><span>Material spec</span>
             <input id="des-material" value="18mm plywood carcass + laminate" />

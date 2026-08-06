@@ -4,7 +4,7 @@
  */
 
 const DB_NAME = "ma-furniture-biz";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 const STORES = {
   users: "users",
@@ -20,6 +20,7 @@ const STORES = {
   offers: "offers",
   pendingLogins: "pending_logins",
   b2bProfiles: "b2b_profiles",
+  libraryItems: "library_items",
   settings: "settings",
 };
 
@@ -74,6 +75,10 @@ function openDb() {
         if (key === "b2bProfiles") {
           store.createIndex("userId", "userId", { unique: false });
           store.createIndex("company", "company", { unique: false });
+        }
+        if (key === "libraryItems") {
+          store.createIndex("category", "category", { unique: false });
+          store.createIndex("name", "name", { unique: false });
         }
       }
     };
@@ -771,6 +776,121 @@ export async function saveB2bProfile(input) {
     updatedAt: now,
   };
   return put(STORES.b2bProfiles, record);
+}
+
+/* ---------- Material & hardware library ---------- */
+
+export const LIBRARY_CATEGORIES = [
+  { id: "main_sheet", label: "Main Sheet" },
+  { id: "back_sheet", label: "Back Sheet" },
+  { id: "hardware_handle", label: "Hardware / Handles" },
+  { id: "edge_banding", label: "Edge Banding" },
+  { id: "other", label: "Other" },
+];
+
+export async function listLibraryItems(category = "") {
+  let rows = await getAll(STORES.libraryItems);
+  if (category) rows = rows.filter((r) => r.category === category);
+  return rows.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+}
+
+export async function getLibraryItem(id) {
+  return getById(STORES.libraryItems, id);
+}
+
+export async function saveLibraryItem(input) {
+  const now = nowIso();
+  const existing = input.id ? await getById(STORES.libraryItems, input.id) : null;
+  const record = {
+    id: existing?.id || uid("lib"),
+    name: String(input.name || "").trim(),
+    color: String(input.color || "").trim(),
+    category: input.category || "other",
+    imageData: input.imageData || existing?.imageData || "",
+    imageName: String(input.imageName || existing?.imageName || "").trim(),
+    metadata: String(input.metadata || "").trim(),
+    priceAdd: Number(input.priceAdd) || 0,
+    handleStyle: input.handleStyle || "",
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+  if (!record.name) throw new Error("Library item name is required.");
+  return put(STORES.libraryItems, record);
+}
+
+export async function deleteLibraryItem(id) {
+  return remove(STORES.libraryItems, id);
+}
+
+export async function ensureLibrarySeed() {
+  const seeded = await getBizSetting("library_seed_v1", false);
+  if (seeded) return;
+  const samples = [
+    {
+      id: "lib_main_walnut",
+      name: "Walnut main sheet",
+      color: "#8b5a2b",
+      category: "main_sheet",
+      metadata: "18mm plywood · walnut veneer",
+      priceAdd: 5000,
+    },
+    {
+      id: "lib_main_white",
+      name: "White laminate main",
+      color: "#e8e4dc",
+      category: "main_sheet",
+      metadata: "18mm · matte laminate",
+      priceAdd: 800,
+    },
+    {
+      id: "lib_back_hdf",
+      name: "HDF back panel",
+      color: "#5a5248",
+      category: "back_sheet",
+      metadata: "3mm HDF",
+      priceAdd: 200,
+    },
+    {
+      id: "lib_handle_bar",
+      name: "Bar handle brushed",
+      color: "#c0c0c0",
+      category: "hardware_handle",
+      metadata: "128mm centres",
+      handleStyle: "bar",
+      priceAdd: 220,
+    },
+    {
+      id: "lib_handle_profile",
+      name: "Profile G aluminium",
+      color: "#c4783a",
+      category: "hardware_handle",
+      metadata: "Full-length profile",
+      handleStyle: "profile",
+      priceAdd: 180,
+    },
+    {
+      id: "lib_edge_walnut",
+      name: "Walnut edge banding",
+      color: "#8b5a2b",
+      category: "edge_banding",
+      metadata: "22mm × 0.8mm",
+      priceAdd: 40,
+    },
+  ];
+  const db = await openDb();
+  const tx = db.transaction([STORES.libraryItems, STORES.settings], "readwrite");
+  for (const s of samples) {
+    tx.objectStore(STORES.libraryItems).put({
+      ...s,
+      imageData: "",
+      imageName: "",
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    });
+  }
+  tx.objectStore(STORES.settings).put({ key: "library_seed_v1", value: true });
+  await txDone(tx);
+  db.close();
 }
 
 export { uid };
