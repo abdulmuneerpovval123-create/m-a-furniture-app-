@@ -8,6 +8,7 @@ import {
   getSetting,
   setSetting,
 } from "./master-db.js";
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "./supabase-config.js";
 
 const SCRIPT_ID = "supabase-js-cdn";
 
@@ -34,11 +35,36 @@ function loadSupabaseSdk() {
   });
 }
 
+/**
+ * Writes URL + publishable key from js/supabase-config.js into local settings
+ * so Cloud & Excel / sync use them automatically.
+ * @returns {Promise<{ applied: boolean, url: string }>}
+ */
+export async function applyEmbeddedCloudConfig() {
+  const url = String(SUPABASE_URL || "").trim();
+  const anonKey = String(SUPABASE_PUBLISHABLE_KEY || "").trim();
+  if (!url || !anonKey) {
+    return { applied: false, url: "" };
+  }
+  const existing = await getCloudConfig();
+  if (existing.url === url && existing.anonKey === anonKey) {
+    return { applied: true, url };
+  }
+  await saveCloudConfig({ url, anonKey });
+  return { applied: true, url };
+}
+
 export async function getCloudConfig() {
   const [url, anonKey] = await Promise.all([
     getSetting("supabaseUrl", ""),
     getSetting("supabaseAnonKey", ""),
   ]);
+  // Prefer embedded config when present (so file edits take effect immediately)
+  const embeddedUrl = String(SUPABASE_URL || "").trim();
+  const embeddedKey = String(SUPABASE_PUBLISHABLE_KEY || "").trim();
+  if (embeddedUrl && embeddedKey) {
+    return { url: embeddedUrl, anonKey: embeddedKey };
+  }
   return { url: url || "", anonKey: anonKey || "" };
 }
 

@@ -41,6 +41,7 @@ import {
   signInWithPassword,
   signUpWithPassword,
   signOut,
+  applyEmbeddedCloudConfig,
 } from "./cloud.js";
 
 /** @type {(parts: object[], meta?: object) => void} */
@@ -62,7 +63,14 @@ export function initMaster({ onSendToPlanner, onToast }) {
   sendToPlanner = onSendToPlanner || sendToPlanner;
   toast = onToast || toast;
   bindMasterUi();
-  refreshCloudBadge();
+  applyEmbeddedCloudConfig()
+    .then(() => {
+      refreshCloudBadge();
+    })
+    .catch((err) => {
+      console.warn("Supabase config apply failed:", err);
+      refreshCloudBadge();
+    });
 }
 
 export function showMasterView(tab = "products") {
