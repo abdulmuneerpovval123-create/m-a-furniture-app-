@@ -2,6 +2,22 @@ import { packParts, PART_COLORS } from "./optimizer.js";
 import { saveLayout, searchLayouts, getLayout, deleteLayout } from "./db.js";
 import { renderSheetSvg, render3DStack, fmt } from "./render.js";
 import { initMaster, showMasterView } from "./master.js";
+import {
+  initAuth,
+  getSession,
+  login,
+  logout,
+  canAccessView,
+  roleMeta,
+  isStaffRole,
+} from "./auth-rbac.js";
+import {
+  initBizUi,
+  showOpsView,
+  showPortalView,
+  refreshDesignStudio,
+} from "./biz-ui.js";
+import { recordCutWaste } from "./biz-db.js";
 
 /** @type {import('./db.js').SavedLayout | null} */
 let currentResult = null;
@@ -13,11 +29,18 @@ let viewMode = "2d";
 let editingId = null;
 /** @type {string | null} */
 let selectedLibraryId = null;
+/** @type {'staff'|'b2b'|'b2c'} */
+let authFlow = "staff";
 
 const els = {
   viewPlanner: document.getElementById("view-planner"),
   viewLibrary: document.getElementById("view-library"),
   viewMaster: document.getElementById("view-master"),
+  viewOps: document.getElementById("view-ops"),
+  viewDesign: document.getElementById("view-design"),
+  viewPortal: document.getElementById("view-portal"),
+  authScreen: document.getElementById("auth-screen"),
+  appShell: document.getElementById("app-shell"),
   partsList: document.getElementById("parts-list"),
   sheetW: document.getElementById("sheet-w"),
   sheetH: document.getElementById("sheet-h"),
@@ -464,19 +487,117 @@ function loadIntoPlanner(item) {
 }
 
 function switchView(name) {
+  const session = getSession();
+  if (session && !canAccessView(session, name)) {
+    toast("This area is not available for your role.");
+    return;
+  }
+
   document.querySelectorAll(".nav-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === name);
   });
-  els.viewPlanner.classList.toggle("active", name === "planner");
-  els.viewLibrary.classList.toggle("active", name === "library");
-  els.viewMaster.classList.toggle("active", name === "master");
 
-  const isMaster = name === "master";
-  els.btnSave.hidden = isMaster;
-  els.btnPrint.hidden = isMaster;
+  const map = {
+    planner: els.viewPlanner,
+    library: els.viewLibrary,
+    master: els.viewMaster,
+    ops: els.viewOps,
+    design: els.viewDesign,
+    portal: els.viewPortal,
+  };
+  Object.entries(map).forEach(([key, el]) => {
+    if (el) el.classList.toggle("active", key === name);
+  });
+
+  const staffTools = name === "planner" || name === "library";
+  if (els.btnSave) els.btnSave.hidden = !staffTools;
+  if (els.btnPrint) els.btnPrint.hidden = !staffTools;
 
   if (name === "library") refreshLibrary();
   if (name === "master") showMasterView("products");
+  if (name === "ops") showOpsView("crm");
+  if (name === "design") refreshDesignStudio();
+  if (name === "portal") {
+    const start = session?.role === "b2b" ? "quotes" : "offers";
+    showPortalView(session && isStaffRole(session.role) ? "offers" : start);
+  }
+}
+
+function applyRoleChrome(session) {
+  document.querySelectorAll("#top-nav .nav-btn").forEach((btn) => {
+    const roles = (btn.dataset.roles || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    btn.hidden = roles.length > 0 && !roles.includes(session.role);
+  });
+  const meta = roleMeta(session.role);
+  const chip = document.getElementById("user-chip");
+  if (chip) chip.textContent = `${session.name} · ${meta.label}`;
+  const tag = document.getElementById("brand-tag");
+  if (tag) {
+    tag.textContent =
+      session.role === "b2b"
+        ? "B2B dealer portal"
+        : session.role === "b2c"
+          ? "Home design portal"
+          : "Ops · Design · Cut optimizer";
+  }
+  const quotesTab = document.getElementById("portal-quotes-tab");
+  if (quotesTab) quotesTab.hidden = session.role !== "b2b" && !isStaffRole(session.role);
+}
+
+function enterApp(session) {
+  if (els.authScreen) els.authScreen.hidden = true;
+  if (els.appShell) els.appShell.hidden = false;
+  applyRoleChrome(session);
+  const home = roleMeta(session.role).portal === "ops" ? "ops" : "portal";
+  // Staff land on ops; still can open planner
+  const start = isStaffRole(session.role) ? "ops" : home;
+  switchView(start);
+}
+
+function showAuth() {
+  if (els.authScreen) els.authScreen.hidden = false;
+  if (els.appShell) els.appShell.hidden = true;
+}
+
+function bindAuth() {
+  document.querySelectorAll("[data-auth-flow]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      authFlow = /** @type {'staff'|'b2b'|'b2c'} */ (btn.dataset.authFlow);
+      document.querySelectorAll("[data-auth-flow]").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+      const hint = document.getElementById("auth-flow-hint");
+      if (hint) {
+        hint.textContent =
+          authFlow === "b2b"
+            ? "Wholesale dealers — quotes, offers, custom requests, AR preview."
+            : authFlow === "b2c"
+              ? "Home customers — offers, custom design requests, in-home AR preview."
+              : "Shop floor & office — CRM, quotes, inventory, waste, production.";
+      }
+    });
+  });
+
+  document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      const session = await login(String(fd.get("email")), String(fd.get("password")), authFlow);
+      toast(`Signed in as ${session.name}`);
+      enterApp(session);
+    } catch (err) {
+      toast(err.message || "Login failed.");
+    }
+  });
+
+  document.getElementById("btn-logout")?.addEventListener("click", async () => {
+    await logout();
+    showAuth();
+    toast("Logged out.");
+  });
 }
 
 /**
@@ -501,6 +622,8 @@ function receivePartsFromMaster(parts, meta = {}) {
 /* ---------- Events ---------- */
 
 function bind() {
+  bindAuth();
+
   document.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
   });
@@ -515,6 +638,39 @@ function bind() {
     }
     window.print();
   });
+
+  document.getElementById("btn-save-offcuts")?.addEventListener("click", async () => {
+    if (!packResult?.leftovers?.length) {
+      toast("No leftovers to save.");
+      return;
+    }
+    const sheetW = Number(els.sheetW.value);
+    const sheetH = Number(els.sheetH.value);
+    const sheets = packResult.sheets?.length || 1;
+    const sheetArea = Number(packResult.totalSheetArea) || sheetW * sheetH * sheets;
+    const usedArea = Number(packResult.usedArea) || 0;
+    try {
+      const { log, offcuts } = await recordCutWaste({
+        jobName: els.jobName.value || "Cut job",
+        sheetArea,
+        usedArea,
+        leftovers: packResult.leftovers,
+        unit: els.unit.value,
+        color: "",
+        thicknessMm: Number(els.thickness.value) || 18,
+        layoutId: currentResult?.id || null,
+        rack: "R-OFF",
+        shelf: "S1",
+      });
+      toast(
+        `Logged ${log.wastePct.toFixed(1)}% waste (target ${log.targetPct}%). Saved ${offcuts.length} offcuts to R-OFF/S1.`
+      );
+    } catch (err) {
+      toast(err.message || "Could not save offcuts.");
+    }
+  });
+
+  document.getElementById("crm-type-filter")?.addEventListener("change", () => showOpsView("crm"));
 
   els.saveForm.addEventListener("submit", handleSave);
   document.getElementById("save-cancel").addEventListener("click", () => {
@@ -559,7 +715,6 @@ function bind() {
     if (viewMode === "3d" && packResult?.sheets?.length) renderCurrent();
   });
 
-  // Sample starter parts for first visit
   setParts([
     { name: "Side panel", w: 24, h: 30, qty: 2 },
     { name: "Shelf", w: 22, h: 12, qty: 3 },
@@ -570,6 +725,16 @@ function bind() {
   initMaster({
     onToast: toast,
     onSendToPlanner: receivePartsFromMaster,
+  });
+
+  initBizUi({
+    onToast: toast,
+    onSendToPlanner: receivePartsFromMaster,
+  });
+
+  initAuth().then((session) => {
+    if (session) enterApp(session);
+    else showAuth();
   });
 }
 

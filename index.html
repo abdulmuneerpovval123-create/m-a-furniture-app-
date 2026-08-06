@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>M A FURNITURE — Stock, Product Master &amp; Cut Optimizer</title>
-  <meta name="description" content="Stock control, Product Master, Bill of Materials, variants, and sheet cutting for M A FURNITURE." />
+  <title>M A FURNITURE — Business Suite, Design &amp; Cut Optimizer</title>
+  <meta name="description" content="RBAC portals, CRM, quotes, billing, rack inventory, waste, 2D→3D design, AR preview, and sheet cutting for M A FURNITURE." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -12,24 +12,65 @@
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
 <body>
-  <div class="app">
+  <!-- LOGIN / ROLE GATE -->
+  <div id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="brand auth-brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1 class="brand-name">M A FURNITURE</h1>
+          <p class="brand-tag">Choose your portal</p>
+        </div>
+      </div>
+      <div class="auth-flows" role="tablist">
+        <button type="button" class="auth-flow active" data-auth-flow="staff">Staff / Admin</button>
+        <button type="button" class="auth-flow" data-auth-flow="b2b">B2B dealer</button>
+        <button type="button" class="auth-flow" data-auth-flow="b2c">B2C home</button>
+      </div>
+      <p id="auth-flow-hint" class="hint">Shop floor &amp; office — CRM, quotes, inventory, waste, production.</p>
+      <form id="auth-form" class="auth-form">
+        <label class="field">
+          <span>Email</span>
+          <input type="email" name="email" required autocomplete="username" placeholder="admin@mafurniture.in" />
+        </label>
+        <label class="field mt">
+          <span>Password</span>
+          <input type="password" name="password" required autocomplete="current-password" />
+        </label>
+        <button type="submit" class="btn btn-primary btn-block mt">Sign in</button>
+      </form>
+      <div class="auth-demos hint mt">
+        <p><strong>Demo accounts</strong></p>
+        <p>Staff: admin@mafurniture.in / admin123</p>
+        <p>B2B: dealer@example.com / dealer123</p>
+        <p>B2C: customer@example.com / home123</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="app" id="app-shell" hidden>
     <header class="topbar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"></span>
         <div>
           <h1 class="brand-name">M A FURNITURE</h1>
-          <p class="brand-tag">Stock · Product Master · BOM · Cut Optimizer</p>
+          <p class="brand-tag" id="brand-tag">Business suite · Cut optimizer</p>
         </div>
       </div>
-      <nav class="top-nav" aria-label="Primary">
-        <button type="button" class="nav-btn active" data-view="planner">Cut Planner</button>
-        <button type="button" class="nav-btn" data-view="library">Layouts</button>
-        <button type="button" class="nav-btn" data-view="master">Product Master</button>
+      <nav class="top-nav" aria-label="Primary" id="top-nav">
+        <button type="button" class="nav-btn" data-view="ops" data-roles="admin,staff">Ops</button>
+        <button type="button" class="nav-btn" data-view="design" data-roles="admin,staff,b2b,b2c">Design</button>
+        <button type="button" class="nav-btn" data-view="portal" data-roles="admin,staff,b2b,b2c">Portal</button>
+        <button type="button" class="nav-btn active" data-view="planner" data-roles="admin,staff">Cut Planner</button>
+        <button type="button" class="nav-btn" data-view="library" data-roles="admin,staff">Layouts</button>
+        <button type="button" class="nav-btn" data-view="master" data-roles="admin,staff">Product Master</button>
       </nav>
       <div class="top-actions">
+        <span id="user-chip" class="user-chip">Guest</span>
         <span id="cloud-status" class="cloud-badge" data-state="local">Local only</span>
         <button type="button" id="btn-print" class="btn btn-ghost" title="Print layout">Print</button>
         <button type="button" id="btn-save" class="btn btn-primary">Save layout</button>
+        <button type="button" id="btn-logout" class="btn btn-ghost">Log out</button>
       </div>
     </header>
 
@@ -120,7 +161,229 @@
             <h2 class="section-title">Reusable leftovers</h2>
             <p class="hint">Offcut rectangles large enough to reuse. Sorted by area.</p>
             <div class="leftover-list" id="leftover-list"></div>
+            <button type="button" id="btn-save-offcuts" class="btn btn-primary btn-block mt">Save leftovers to waste rack</button>
           </div>
+        </section>
+      </section>
+
+      <!-- OPS: CRM / Quotes / Billing / Inventory / Waste / Orders -->
+      <section id="view-ops" class="view">
+        <aside class="panel master-side">
+          <div class="master-tabs" role="tablist">
+            <button type="button" class="master-tab active" data-ops-tab="crm">CRM</button>
+            <button type="button" class="master-tab" data-ops-tab="quotes">Quotations</button>
+            <button type="button" class="master-tab" data-ops-tab="billing">Billing</button>
+            <button type="button" class="master-tab" data-ops-tab="inventory">Sheet racks</button>
+            <button type="button" class="master-tab" data-ops-tab="waste">Waste</button>
+            <button type="button" class="master-tab" data-ops-tab="orders">Prod. orders</button>
+          </div>
+
+          <div data-ops-pane="crm">
+            <h2 class="section-title">CRM</h2>
+            <p class="hint">B2B dealers vs B2C homeowners — separate fields &amp; discounts.</p>
+            <form id="crm-form" class="biz-form">
+              <input type="hidden" name="id" value="" />
+              <label class="field"><span>Type</span>
+                <select name="type"><option value="b2c">B2C</option><option value="b2b">B2B</option></select>
+              </label>
+              <label class="field mt"><span>Name</span><input name="name" required /></label>
+              <label class="field mt"><span>Phone</span><input name="phone" /></label>
+              <label class="field mt"><span>Email</span><input name="email" type="email" /></label>
+              <label class="field mt"><span>Company</span><input name="company" /></label>
+              <label class="field mt"><span>GSTIN</span><input name="gstin" /></label>
+              <label class="field mt"><span>Notes</span><textarea name="notes" rows="2"></textarea></label>
+              <button type="submit" class="btn btn-primary btn-block mt">Save contact</button>
+            </form>
+            <h3 class="section-title mt-lg">Publish offer</h3>
+            <form id="offer-form" class="biz-form">
+              <label class="field"><span>Title</span><input name="title" required /></label>
+              <label class="field mt"><span>Audience</span>
+                <select name="audience"><option value="b2c">B2C</option><option value="b2b">B2B</option><option value="all">All</option></select>
+              </label>
+              <label class="field mt"><span>Body</span><textarea name="body" rows="2" required></textarea></label>
+              <label class="field mt"><span>Valid until</span><input name="validUntil" type="date" /></label>
+              <button type="submit" class="btn btn-block mt">Notify portal</button>
+            </form>
+          </div>
+
+          <div data-ops-pane="quotes" hidden>
+            <h2 class="section-title">Quotation</h2>
+            <form id="quote-form" class="biz-form">
+              <label class="field"><span>Customer</span><select name="customerId" id="quote-customer" required></select></label>
+              <label class="field mt"><span>Line description</span><input name="lineDesc" value="Custom furniture package" required /></label>
+              <div class="field-row mt">
+                <label class="field"><span>Qty</span><input type="number" name="lineQty" value="1" min="1" /></label>
+                <label class="field"><span>Rate ₹</span><input type="number" name="lineRate" value="85000" min="0" /></label>
+              </div>
+              <div class="field-row mt">
+                <label class="field"><span>B2B discount %</span><input type="number" name="discountPct" value="12" min="0" /></label>
+                <label class="field"><span>Tax %</span><input type="number" name="taxPct" value="18" min="0" /></label>
+              </div>
+              <label class="field mt"><span>Valid until</span><input type="date" name="validUntil" /></label>
+              <label class="field mt"><span>Notes</span><textarea name="notes" rows="2"></textarea></label>
+              <button type="submit" class="btn btn-primary btn-block mt">Create quotation</button>
+            </form>
+          </div>
+
+          <div data-ops-pane="billing" hidden>
+            <h2 class="section-title">Billing</h2>
+            <p class="hint">Invoices created from accepted quotations. Mark paid when settled.</p>
+          </div>
+
+          <div data-ops-pane="inventory" hidden>
+            <h2 class="section-title">Sheet stock by rack</h2>
+            <p class="hint">Track color &amp; size with rack + shelf numbers.</p>
+            <form id="sheet-form" class="biz-form">
+              <label class="field"><span>SKU</span><input name="sku" required /></label>
+              <label class="field mt"><span>Name</span><input name="name" required /></label>
+              <label class="field mt"><span>Color</span><input name="color" required placeholder="Walnut / White…" /></label>
+              <div class="field-row mt">
+                <label class="field"><span>W mm</span><input type="number" name="widthMm" value="2440" /></label>
+                <label class="field"><span>H mm</span><input type="number" name="heightMm" value="1220" /></label>
+                <label class="field"><span>Thk</span><input type="number" name="thicknessMm" value="18" /></label>
+              </div>
+              <div class="field-row mt">
+                <label class="field"><span>Qty</span><input type="number" name="qty" value="1" min="0" /></label>
+                <label class="field"><span>Rack</span><input name="rack" placeholder="R1" required /></label>
+                <label class="field"><span>Shelf</span><input name="shelf" placeholder="S2" required /></label>
+              </div>
+              <label class="field mt"><span>Unit cost ₹</span><input type="number" name="unitCost" value="0" /></label>
+              <button type="submit" class="btn btn-primary btn-block mt">Save sheet stock</button>
+            </form>
+          </div>
+
+          <div data-ops-pane="waste" hidden>
+            <h2 class="section-title">Waste targets</h2>
+            <form id="waste-target-form" class="biz-form">
+              <label class="field"><span>Max waste %</span><input type="number" name="targetPct" min="1" max="50" step="0.5" /></label>
+              <button type="submit" class="btn btn-block mt">Update target</button>
+            </form>
+            <p class="hint mt">Cut Planner logs usage vs target and stores offcut locations.</p>
+          </div>
+
+          <div data-ops-pane="orders" hidden>
+            <h2 class="section-title">Production orders</h2>
+            <p class="hint">From Design Studio — includes H/W, handle type, and 3D picture.</p>
+          </div>
+        </aside>
+        <section class="panel master-detail">
+          <div data-ops-pane="crm">
+            <div class="section-head">
+              <h2 class="section-title">Contacts</h2>
+              <select id="crm-type-filter" class="filter-select">
+                <option value="">All</option>
+                <option value="b2b">B2B</option>
+                <option value="b2c">B2C</option>
+              </select>
+            </div>
+            <div id="crm-list" class="biz-list"></div>
+            <h3 class="section-title mt-lg">Incoming design requests</h3>
+            <div id="crm-requests"></div>
+          </div>
+          <div data-ops-pane="quotes" hidden>
+            <h2 class="section-title">Quotations</h2>
+            <div id="quote-list" class="biz-list"></div>
+          </div>
+          <div data-ops-pane="billing" hidden>
+            <h2 class="section-title">Invoices</h2>
+            <div id="invoice-list" class="biz-list"></div>
+          </div>
+          <div data-ops-pane="inventory" hidden>
+            <h2 class="section-title">Rack map</h2>
+            <div id="sheet-stock-list"></div>
+          </div>
+          <div data-ops-pane="waste" hidden>
+            <div class="stats-grid" id="waste-summary"></div>
+            <h3 class="section-title mt-lg">Usage log</h3>
+            <div id="waste-log-list"></div>
+            <h3 class="section-title mt-lg">Offcuts by location</h3>
+            <div id="offcut-list" class="leftover-list"></div>
+            <div id="offcut-recs" class="mt-lg"></div>
+          </div>
+          <div data-ops-pane="orders" hidden>
+            <div id="prod-order-list" class="biz-list"></div>
+          </div>
+        </section>
+      </section>
+
+      <!-- DESIGN STUDIO -->
+      <section id="view-design" class="view">
+        <aside class="panel inputs-panel">
+          <h2 class="section-title">2D drawing → 3D</h2>
+          <p class="hint">Set overall size, handles, and doors. Elevation and isometric preview update live.</p>
+          <div class="field-row">
+            <label class="field"><span>Width</span><input type="number" id="des-w" value="900" /></label>
+            <label class="field"><span>Height</span><input type="number" id="des-h" value="720" /></label>
+            <label class="field"><span>Depth</span><input type="number" id="des-d" value="450" /></label>
+          </div>
+          <div class="field-row mt">
+            <label class="field"><span>Unit</span>
+              <select id="des-unit"><option value="mm">mm</option><option value="in">in</option></select>
+            </label>
+            <label class="field"><span>Handle</span><select id="des-handle"></select></label>
+          </div>
+          <label class="field mt"><span>Finish</span><input id="des-finish" value="Walnut" /></label>
+          <div class="field-row mt">
+            <label class="field"><span>Doors</span><input type="number" id="des-doors" value="2" min="1" max="4" /></label>
+            <label class="field"><span>Shelves</span><input type="number" id="des-shelves" value="2" min="0" max="6" /></label>
+          </div>
+          <button type="button" id="des-refresh" class="btn btn-block mt">Refresh views</button>
+          <button type="button" id="des-to-planner" class="btn btn-block mt">Send panels to Cut Planner</button>
+          <button type="button" id="des-create-po" class="btn btn-primary btn-block mt">Create production order</button>
+          <h3 class="section-title mt-lg">Auto panel list</h3>
+          <div id="design-bom"></div>
+          <h3 class="section-title mt-lg">Saved designs</h3>
+          <div id="saved-designs"></div>
+        </aside>
+        <section class="panel canvas-panel design-studio">
+          <div class="design-grid">
+            <div>
+              <h3 class="section-title">2D elevation</h3>
+              <canvas id="design-2d" class="design-canvas"></canvas>
+            </div>
+            <div>
+              <h3 class="section-title">3D visualization</h3>
+              <canvas id="design-3d" class="design-canvas"></canvas>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <!-- CUSTOMER / DEALER PORTAL -->
+      <section id="view-portal" class="view">
+        <aside class="panel master-side">
+          <p id="portal-hello" class="master-desc">Portal</p>
+          <div class="master-tabs" role="tablist">
+            <button type="button" class="master-tab active" data-portal-tab="offers">Offers</button>
+            <button type="button" class="master-tab" data-portal-tab="requests">Custom design</button>
+            <button type="button" class="master-tab" data-portal-tab="ar">AR preview</button>
+            <button type="button" class="master-tab" data-portal-tab="quotes" id="portal-quotes-tab">My quotes</button>
+          </div>
+          <div data-portal-pane="requests">
+            <h2 class="section-title">Request custom design</h2>
+            <form id="request-form" class="biz-form">
+              <label class="field"><span>Title</span><input name="title" required placeholder="Kitchen tall unit" /></label>
+              <label class="field mt"><span>Room</span><input name="room" placeholder="Kitchen / Bedroom" /></label>
+              <label class="field mt"><span>Budget</span><input name="budget" placeholder="₹1.5L" /></label>
+              <label class="field mt"><span>Details</span><textarea name="description" rows="4" required></textarea></label>
+              <button type="submit" class="btn btn-primary btn-block mt">Submit request</button>
+            </form>
+          </div>
+          <div data-portal-pane="offers" hidden>
+            <p class="hint">New offers for your account type appear here automatically.</p>
+          </div>
+          <div data-portal-pane="ar" hidden>
+            <p class="hint">Preview your unit at home scale. Open AR on a phone for in-room placement.</p>
+          </div>
+          <div data-portal-pane="quotes" hidden>
+            <p class="hint">B2B dealers see quotations issued by the shop.</p>
+          </div>
+        </aside>
+        <section class="panel master-detail">
+          <div data-portal-pane="offers"><div id="portal-offers" class="biz-list"></div></div>
+          <div data-portal-pane="requests" hidden><div id="portal-requests"></div></div>
+          <div data-portal-pane="ar" hidden><div id="ar-stage"></div></div>
+          <div data-portal-pane="quotes" hidden><div id="portal-quotes"></div></div>
         </section>
       </section>
 

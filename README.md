@@ -4,6 +4,24 @@ Web app for **M A FURNITURE**: stock control, Product Master with **custom varia
 
 ## Features
 
+### Role-based portals
+- **Staff / Admin** — Ops (CRM, quotes, billing, sheet racks, waste, production orders), Design, Cut Planner, Product Master
+- **B2B dealers** — Portal quotes & offers, custom requests, Design Studio, AR preview
+- **B2C homeowners** — Offers, custom design requests, Design Studio, AR preview
+- Demo logins on the sign-in screen (seeded locally)
+
+### Ops suite
+- CRM with B2B / B2C contacts
+- Quotations → invoices (billing)
+- Sheet inventory by **color, size, rack, shelf**
+- Waste targets, cut-job waste log, offcut locations + reuse recommendations from Cut Planner
+
+### Design & AR
+- 2D elevation drawing → live 3D isometric preview
+- Production orders with height, width, handle type, and 3D picture
+- Customer portal offers + custom design requests
+- In-home AR preview entry (WebXR / mobile)
+
 ### Stock control
 - On-hand qty, reorder level, and location for **materials**, **products**, and **variants**
 - Receive / issue / produce / stock-count movements with history
@@ -33,6 +51,7 @@ Web app for **M A FURNITURE**: stock control, Product Master with **custom varia
 ### Cloud database
 - Local IndexedDB (works offline)
 - Optional **Supabase** push/pull (run `supabase/schema.sql`)
+- Embedded config in `js/supabase-config.js`
 
 ## Run locally
 

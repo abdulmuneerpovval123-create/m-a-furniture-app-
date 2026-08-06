@@ -1,0 +1,706 @@
+/**
+ * Business suite IndexedDB — CRM, quotes, billing, sheet racks,
+ * waste/offcuts, designs, production orders, requests, offers, users.
+ */
+
+const DB_NAME = "ma-furniture-biz";
+const DB_VERSION = 1;
+
+const STORES = {
+  users: "users",
+  customers: "customers",
+  quotes: "quotes",
+  invoices: "invoices",
+  sheetStock: "sheet_stock",
+  offcuts: "offcuts",
+  wasteLogs: "waste_logs",
+  designs: "designs",
+  productionOrders: "production_orders",
+  designRequests: "design_requests",
+  offers: "offers",
+  settings: "settings",
+};
+
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => resolve(req.result);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      for (const [key, name] of Object.entries(STORES)) {
+        if (db.objectStoreNames.contains(name)) continue;
+        if (key === "settings") {
+          db.createObjectStore(name, { keyPath: "key" });
+          continue;
+        }
+        const store = db.createObjectStore(name, { keyPath: "id" });
+        store.createIndex("updatedAt", "updatedAt", { unique: false });
+        if (key === "users") store.createIndex("email", "email", { unique: true });
+        if (key === "customers") {
+          store.createIndex("type", "type", { unique: false });
+          store.createIndex("name", "name", { unique: false });
+        }
+        if (key === "quotes" || key === "invoices") {
+          store.createIndex("customerId", "customerId", { unique: false });
+          store.createIndex("status", "status", { unique: false });
+        }
+        if (key === "sheetStock") {
+          store.createIndex("color", "color", { unique: false });
+          store.createIndex("rackShelf", "rackShelf", { unique: false });
+        }
+        if (key === "offcuts") {
+          store.createIndex("rackShelf", "rackShelf", { unique: false });
+          store.createIndex("status", "status", { unique: false });
+        }
+        if (key === "designRequests") {
+          store.createIndex("customerId", "customerId", { unique: false });
+          store.createIndex("status", "status", { unique: false });
+        }
+        if (key === "offers") {
+          store.createIndex("audience", "audience", { unique: false });
+          store.createIndex("active", "active", { unique: false });
+        }
+      }
+    };
+  });
+}
+
+function reqToPromise(req) {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function txDone(tx) {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("Transaction aborted"));
+  });
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function uid(prefix = "id") {
+  return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
+}
+
+async function getAll(storeName) {
+  const db = await openDb();
+  const tx = db.transaction(storeName, "readonly");
+  const rows = await reqToPromise(tx.objectStore(storeName).getAll());
+  db.close();
+  return rows || [];
+}
+
+async function getById(storeName, id) {
+  const db = await openDb();
+  const tx = db.transaction(storeName, "readonly");
+  const row = await reqToPromise(tx.objectStore(storeName).get(id));
+  db.close();
+  return row || null;
+}
+
+async function put(storeName, record) {
+  const db = await openDb();
+  const tx = db.transaction(storeName, "readwrite");
+  tx.objectStore(storeName).put(record);
+  await txDone(tx);
+  db.close();
+  return record;
+}
+
+async function remove(storeName, id) {
+  const db = await openDb();
+  const tx = db.transaction(storeName, "readwrite");
+  tx.objectStore(storeName).delete(id);
+  await txDone(tx);
+  db.close();
+}
+
+export async function getBizSetting(key, fallback = null) {
+  const db = await openDb();
+  const tx = db.transaction(STORES.settings, "readonly");
+  const row = await reqToPromise(tx.objectStore(STORES.settings).get(key));
+  db.close();
+  return row ? row.value : fallback;
+}
+
+export async function setBizSetting(key, value) {
+  const db = await openDb();
+  const tx = db.transaction(STORES.settings, "readwrite");
+  tx.objectStore(STORES.settings).put({ key, value });
+  await txDone(tx);
+  db.close();
+}
+
+/** Seed demo users + sample data once */
+export async function ensureBizSeed() {
+  const seeded = await getBizSetting("seeded_v1", false);
+  if (seeded) return;
+
+  const users = [
+    {
+      id: "user_admin",
+      email: "admin@mafurniture.in",
+      password: "admin123",
+      name: "Shop Admin",
+      role: "admin",
+      customerType: null,
+    },
+    {
+      id: "user_staff",
+      email: "staff@mafurniture.in",
+      password: "staff123",
+      name: "Floor Staff",
+      role: "staff",
+      customerType: null,
+    },
+    {
+      id: "user_b2b",
+      email: "dealer@example.com",
+      password: "dealer123",
+      name: "Coastal Interiors (B2B)",
+      role: "b2b",
+      customerType: "b2b",
+      customerId: "cust_b2b1",
+    },
+    {
+      id: "user_b2c",
+      email: "customer@example.com",
+      password: "home123",
+      name: "Home Customer",
+      role: "b2c",
+      customerType: "b2c",
+      customerId: "cust_b2c1",
+    },
+  ];
+
+  const customers = [
+    {
+      id: "cust_b2b1",
+      type: "b2b",
+      name: "Coastal Interiors",
+      phone: "+91 98765 00001",
+      email: "dealer@example.com",
+      company: "Coastal Interiors Pvt Ltd",
+      gstin: "32AAAAA0000A1Z5",
+      notes: "Wholesale partner — 12% dealer discount",
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    },
+    {
+      id: "cust_b2c1",
+      type: "b2c",
+      name: "Ananya Krishnan",
+      phone: "+91 98765 00002",
+      email: "customer@example.com",
+      company: "",
+      gstin: "",
+      notes: "Kitchen remodel inquiry",
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    },
+  ];
+
+  const sheets = [
+    {
+      id: "sheet_1",
+      sku: "PLY-WHT-18",
+      name: "White laminate plywood",
+      color: "White",
+      widthMm: 2440,
+      heightMm: 1220,
+      thicknessMm: 18,
+      qty: 24,
+      rack: "R1",
+      shelf: "S2",
+      rackShelf: "R1-S2",
+      unitCost: 1850,
+      updatedAt: nowIso(),
+    },
+    {
+      id: "sheet_2",
+      sku: "PLY-WAL-18",
+      name: "Walnut veneer plywood",
+      color: "Walnut",
+      widthMm: 2440,
+      heightMm: 1220,
+      thicknessMm: 18,
+      qty: 12,
+      rack: "R2",
+      shelf: "S1",
+      rackShelf: "R2-S1",
+      unitCost: 2400,
+      updatedAt: nowIso(),
+    },
+    {
+      id: "sheet_3",
+      sku: "MDF-GRY-12",
+      name: "Grey MDF",
+      color: "Grey",
+      widthMm: 2440,
+      heightMm: 1220,
+      thicknessMm: 12,
+      qty: 18,
+      rack: "R1",
+      shelf: "S4",
+      rackShelf: "R1-S4",
+      unitCost: 980,
+      updatedAt: nowIso(),
+    },
+  ];
+
+  const offers = [
+    {
+      id: "offer_1",
+      title: "Kitchen package — 8% off",
+      body: "Modular kitchen carcass + shutters. Valid for B2C home projects this month.",
+      audience: "b2c",
+      active: true,
+      validUntil: "2026-09-30",
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    },
+    {
+      id: "offer_2",
+      title: "Dealer volume rebate",
+      body: "Extra 3% rebate on orders above ₹2L this quarter.",
+      audience: "b2b",
+      active: true,
+      validUntil: "2026-09-30",
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    },
+  ];
+
+  const db = await openDb();
+  const tx = db.transaction(
+    [STORES.users, STORES.customers, STORES.sheetStock, STORES.offers, STORES.settings],
+    "readwrite"
+  );
+  for (const u of users) tx.objectStore(STORES.users).put({ ...u, updatedAt: nowIso() });
+  for (const c of customers) tx.objectStore(STORES.customers).put(c);
+  for (const s of sheets) tx.objectStore(STORES.sheetStock).put(s);
+  for (const o of offers) tx.objectStore(STORES.offers).put(o);
+  tx.objectStore(STORES.settings).put({ key: "seeded_v1", value: true });
+  tx.objectStore(STORES.settings).put({ key: "wasteTargetPct", value: 12 });
+  await txDone(tx);
+  db.close();
+}
+
+/* ---------- Users ---------- */
+
+export async function findUserByEmail(email) {
+  const all = await getAll(STORES.users);
+  const key = String(email || "").trim().toLowerCase();
+  return all.find((u) => String(u.email).toLowerCase() === key) || null;
+}
+
+export async function listUsers() {
+  return getAll(STORES.users);
+}
+
+/* ---------- Customers (CRM) ---------- */
+
+export async function listCustomers(typeFilter = "") {
+  let rows = await getAll(STORES.customers);
+  if (typeFilter) rows = rows.filter((c) => c.type === typeFilter);
+  return rows.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+}
+
+export async function saveCustomer(input) {
+  const now = nowIso();
+  const existing = input.id ? await getById(STORES.customers, input.id) : null;
+  const record = {
+    id: existing?.id || uid("cust"),
+    type: input.type === "b2b" ? "b2b" : "b2c",
+    name: String(input.name || "").trim(),
+    phone: String(input.phone || "").trim(),
+    email: String(input.email || "").trim(),
+    company: String(input.company || "").trim(),
+    gstin: String(input.gstin || "").trim(),
+    notes: String(input.notes || "").trim(),
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+  if (!record.name) throw new Error("Customer name is required.");
+  return put(STORES.customers, record);
+}
+
+export async function deleteCustomer(id) {
+  return remove(STORES.customers, id);
+}
+
+/* ---------- Quotes ---------- */
+
+export async function listQuotes() {
+  const rows = await getAll(STORES.quotes);
+  return rows.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+}
+
+export async function saveQuote(input) {
+  const now = nowIso();
+  const existing = input.id ? await getById(STORES.quotes, input.id) : null;
+  const lines = Array.isArray(input.lines) ? input.lines : [];
+  const subtotal = lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.rate || 0), 0);
+  const discountPct = Number(input.discountPct) || 0;
+  const taxPct = Number(input.taxPct) || 18;
+  const afterDisc = subtotal * (1 - discountPct / 100);
+  const tax = afterDisc * (taxPct / 100);
+  const total = afterDisc + tax;
+  const record = {
+    id: existing?.id || uid("qt"),
+    number: existing?.number || `QT-${Date.now().toString().slice(-6)}`,
+    customerId: input.customerId || "",
+    customerType: input.customerType || "b2c",
+    status: input.status || "draft",
+    lines,
+    discountPct,
+    taxPct,
+    subtotal,
+    tax,
+    total,
+    notes: String(input.notes || "").trim(),
+    validUntil: input.validUntil || "",
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+  return put(STORES.quotes, record);
+}
+
+export async function deleteQuote(id) {
+  return remove(STORES.quotes, id);
+}
+
+/* ---------- Invoices / billing ---------- */
+
+export async function listInvoices() {
+  const rows = await getAll(STORES.invoices);
+  return rows.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+}
+
+export async function saveInvoice(input) {
+  const now = nowIso();
+  const existing = input.id ? await getById(STORES.invoices, input.id) : null;
+  const lines = Array.isArray(input.lines) ? input.lines : [];
+  const subtotal = lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.rate || 0), 0);
+  const taxPct = Number(input.taxPct) || 18;
+  const tax = subtotal * (taxPct / 100);
+  const total = subtotal + tax;
+  const record = {
+    id: existing?.id || uid("inv"),
+    number: existing?.number || `INV-${Date.now().toString().slice(-6)}`,
+    quoteId: input.quoteId || null,
+    customerId: input.customerId || "",
+    customerType: input.customerType || "b2c",
+    status: input.status || "unpaid",
+    lines,
+    taxPct,
+    subtotal,
+    tax,
+    total,
+    paidAmount: Number(input.paidAmount) || 0,
+    notes: String(input.notes || "").trim(),
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+  return put(STORES.invoices, record);
+}
+
+export async function invoiceFromQuote(quoteId) {
+  const q = await getById(STORES.quotes, quoteId);
+  if (!q) throw new Error("Quote not found.");
+  const inv = await saveInvoice({
+    quoteId: q.id,
+    customerId: q.customerId,
+    customerType: q.customerType,
+    lines: q.lines,
+    taxPct: q.taxPct,
+    notes: `From quote ${q.number}`,
+    status: "unpaid",
+  });
+  q.status = "accepted";
+  q.updatedAt = nowIso();
+  await put(STORES.quotes, q);
+  return inv;
+}
+
+/* ---------- Sheet inventory (color/size by rack+shelf) ---------- */
+
+export async function listSheetStock() {
+  const rows = await getAll(STORES.sheetStock);
+  return rows.sort((a, b) => String(a.rackShelf).localeCompare(String(b.rackShelf)));
+}
+
+export async function saveSheetStock(input) {
+  const now = nowIso();
+  const existing = input.id ? await getById(STORES.sheetStock, input.id) : null;
+  const rack = String(input.rack || "").trim().toUpperCase();
+  const shelf = String(input.shelf || "").trim().toUpperCase();
+  const record = {
+    id: existing?.id || uid("sheet"),
+    sku: String(input.sku || "").trim().toUpperCase(),
+    name: String(input.name || "").trim(),
+    color: String(input.color || "").trim(),
+    widthMm: Number(input.widthMm) || 2440,
+    heightMm: Number(input.heightMm) || 1220,
+    thicknessMm: Number(input.thicknessMm) || 18,
+    qty: Number(input.qty) || 0,
+    rack,
+    shelf,
+    rackShelf: `${rack}-${shelf}`,
+    unitCost: Number(input.unitCost) || 0,
+    updatedAt: now,
+    createdAt: existing?.createdAt || now,
+  };
+  if (!record.sku || !record.name) throw new Error("SKU and name required.");
+  if (!rack || !shelf) throw new Error("Rack and shelf numbers required.");
+  return put(STORES.sheetStock, record);
+}
+
+export async function deleteSheetStock(id) {
+  return remove(STORES.sheetStock, id);
+}
+
+/* ---------- Waste & offcuts ---------- */
+
+export async function getWasteTargetPct() {
+  return Number(await getBizSetting("wasteTargetPct", 12)) || 12;
+}
+
+export async function setWasteTargetPct(pct) {
+  await setBizSetting("wasteTargetPct", Number(pct) || 12);
+}
+
+export async function listOffcuts(status = "") {
+  let rows = await getAll(STORES.offcuts);
+  if (status) rows = rows.filter((o) => o.status === status);
+  return rows.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+}
+
+export async function saveOffcut(input) {
+  const now = nowIso();
+  const existing = input.id ? await getById(STORES.offcuts, input.id) : null;
+  const rack = String(input.rack || "").trim().toUpperCase();
+  const shelf = String(input.shelf || "").trim().toUpperCase();
+  const record = {
+    id: existing?.id || uid("off"),
+    width: Number(input.width) || 0,
+    height: Number(input.height) || 0,
+    unit: input.unit || "mm",
+    color: String(input.color || "").trim(),
+    thicknessMm: Number(input.thicknessMm) || 18,
+    rack,
+    shelf,
+    rackShelf: rack && shelf ? `${rack}-${shelf}` : "",
+    sourceJob: String(input.sourceJob || "").trim(),
+    layoutId: input.layoutId || null,
+    status: input.status || "available",
+    notes: String(input.notes || "").trim(),
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+  return put(STORES.offcuts, record);
+}
+
+export async function listWasteLogs() {
+  const rows = await getAll(STORES.wasteLogs);
+  return rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+}
+
+/**
+ * Record waste from a cut-planner pack result and save reusable leftovers as offcuts.
+ */
+export async function recordCutWaste({
+  jobName,
+  sheetArea,
+  usedArea,
+  leftovers,
+  unit,
+  color,
+  thicknessMm,
+  layoutId,
+  rack,
+  shelf,
+}) {
+  const now = nowIso();
+  const wastePct = sheetArea > 0 ? ((sheetArea - usedArea) / sheetArea) * 100 : 0;
+  const target = await getWasteTargetPct();
+  const log = {
+    id: uid("waste"),
+    jobName: jobName || "Untitled job",
+    sheetArea,
+    usedArea,
+    wastePct,
+    targetPct: target,
+    overTarget: wastePct > target,
+    unit: unit || "mm",
+    leftoverCount: (leftovers || []).length,
+    layoutId: layoutId || null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await put(STORES.wasteLogs, log);
+
+  const savedOffcuts = [];
+  for (const L of leftovers || []) {
+    const off = await saveOffcut({
+      width: L.w,
+      height: L.h,
+      unit,
+      color: color || "",
+      thicknessMm: thicknessMm || 18,
+      rack: rack || "R-OFF",
+      shelf: shelf || "S1",
+      sourceJob: jobName || "",
+      layoutId: layoutId || null,
+      status: "available",
+      notes: `From sheet ${(L.sheetIndex ?? 0) + 1}`,
+    });
+    savedOffcuts.push(off);
+  }
+  return { log, offcuts: savedOffcuts };
+}
+
+/** Suggest which available offcuts might fit a part list */
+export async function recommendOffcutsForParts(parts, unit = "mm") {
+  const available = await listOffcuts("available");
+  const recs = [];
+  for (const part of parts || []) {
+    const w = Number(part.w);
+    const h = Number(part.h);
+    const fits = available.filter((o) => {
+      if (o.unit !== unit) return false;
+      const a = o.width >= w && o.height >= h;
+      const b = o.width >= h && o.height >= w;
+      return a || b;
+    });
+    if (fits.length) {
+      recs.push({
+        partName: part.name,
+        partW: w,
+        partH: h,
+        candidates: fits.slice(0, 5).map((o) => ({
+          id: o.id,
+          dims: `${o.width}×${o.height} ${o.unit}`,
+          location: o.rackShelf,
+          color: o.color,
+        })),
+      });
+    }
+  }
+  return recs;
+}
+
+/* ---------- Designs & production orders ---------- */
+
+export async function listDesigns() {
+  return (await getAll(STORES.designs)).sort((a, b) =>
+    String(b.updatedAt).localeCompare(String(a.updatedAt))
+  );
+}
+
+export async function saveDesign(input) {
+  const now = nowIso();
+  const existing = input.id ? await getById(STORES.designs, input.id) : null;
+  const record = {
+    id: existing?.id || uid("des"),
+    name: String(input.name || "Custom unit").trim(),
+    width: Number(input.width) || 600,
+    height: Number(input.height) || 720,
+    depth: Number(input.depth) || 450,
+    unit: input.unit || "mm",
+    handleType: input.handleType || "profile",
+    finish: String(input.finish || "").trim(),
+    panels: Array.isArray(input.panels) ? input.panels : [],
+    thumbnail3d: input.thumbnail3d || "",
+    customerId: input.customerId || null,
+    notes: String(input.notes || "").trim(),
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+  return put(STORES.designs, record);
+}
+
+export async function listProductionOrders() {
+  return (await getAll(STORES.productionOrders)).sort((a, b) =>
+    String(b.updatedAt).localeCompare(String(a.updatedAt))
+  );
+}
+
+export async function createProductionOrder(input) {
+  const now = nowIso();
+  const record = {
+    id: uid("po"),
+    number: `PO-${Date.now().toString().slice(-6)}`,
+    designId: input.designId || null,
+    customerId: input.customerId || null,
+    width: Number(input.width) || 0,
+    height: Number(input.height) || 0,
+    depth: Number(input.depth) || 0,
+    handleType: input.handleType || "",
+    picture3d: input.picture3d || "",
+    status: "queued",
+    notes: String(input.notes || "").trim(),
+    createdAt: now,
+    updatedAt: now,
+  };
+  return put(STORES.productionOrders, record);
+}
+
+/* ---------- Design requests & offers ---------- */
+
+export async function listDesignRequests(customerId = "") {
+  let rows = await getAll(STORES.designRequests);
+  if (customerId) rows = rows.filter((r) => r.customerId === customerId);
+  return rows.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+}
+
+export async function saveDesignRequest(input) {
+  const now = nowIso();
+  const existing = input.id ? await getById(STORES.designRequests, input.id) : null;
+  const record = {
+    id: existing?.id || uid("req"),
+    customerId: input.customerId || "",
+    customerName: String(input.customerName || "").trim(),
+    title: String(input.title || "").trim(),
+    description: String(input.description || "").trim(),
+    room: String(input.room || "").trim(),
+    budget: String(input.budget || "").trim(),
+    status: input.status || "new",
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+  if (!record.title) throw new Error("Request title required.");
+  return put(STORES.designRequests, record);
+}
+
+export async function listOffers(audience = "") {
+  let rows = await getAll(STORES.offers);
+  rows = rows.filter((o) => o.active !== false);
+  if (audience) rows = rows.filter((o) => o.audience === audience || o.audience === "all");
+  return rows.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+}
+
+export async function saveOffer(input) {
+  const now = nowIso();
+  const existing = input.id ? await getById(STORES.offers, input.id) : null;
+  const record = {
+    id: existing?.id || uid("offer"),
+    title: String(input.title || "").trim(),
+    body: String(input.body || "").trim(),
+    audience: input.audience || "all",
+    active: input.active !== false,
+    validUntil: input.validUntil || "",
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+  return put(STORES.offers, record);
+}
+
+export { uid };
