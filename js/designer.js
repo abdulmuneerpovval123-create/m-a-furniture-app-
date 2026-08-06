@@ -185,6 +185,7 @@ export function hardwareSpec(spec) {
 
 /**
  * Draw interactive 2D elevation with components + dimension labels.
+ * Returns layout metrics + hit targets for drag-and-drop.
  */
 export function drawElevation2d(canvas, spec, components = []) {
   const ctx = canvas.getContext("2d");
@@ -210,6 +211,8 @@ export function drawElevation2d(canvas, spec, components = []) {
   const y0 = (cssH - rh) / 2;
 
   const finish = FINISH_PRESETS.find((f) => f.id === spec.finishId) || FINISH_PRESETS[1];
+  /** @type {Array<{id:string,type:string,x:number,y:number,w:number,h:number}>} */
+  const hits = [];
 
   ctx.fillStyle = finish.color;
   ctx.strokeStyle = "#6a5638";
@@ -217,7 +220,6 @@ export function drawElevation2d(canvas, spec, components = []) {
   ctx.fillRect(x0, y0, rw, rh);
   ctx.strokeRect(x0, y0, rw, rh);
 
-  // Interior cavity
   const inset = 8 * scale;
   ctx.fillStyle = "rgba(26,31,36,0.35)";
   ctx.fillRect(x0 + inset, y0 + inset, rw - inset * 2, rh - inset * 2);
@@ -225,12 +227,13 @@ export function drawElevation2d(canvas, spec, components = []) {
   for (const c of components) {
     if (c.type === "shelf") {
       const y = y0 + rh - Number(c.yFromBottom) * scale;
-      const th = Math.max(2, Number(c.thickness) * scale);
-      ctx.fillStyle = finish.color;
+      const th = Math.max(4, Number(c.thickness) * scale);
+      ctx.fillStyle = c._dragging ? "#d4894a" : finish.color;
       ctx.fillRect(x0 + inset, y - th / 2, rw - inset * 2, th);
       ctx.fillStyle = "#e8ecef";
       ctx.font = "10px IBM Plex Mono, monospace";
       ctx.fillText(`${c.yFromBottom}`, x0 + rw + 6, y + 3);
+      hits.push({ id: c.id, type: "shelf", x: x0 + inset, y: y - th / 2 - 6, w: rw - inset * 2, h: th + 12 });
     }
     if (c.type === "drawer") {
       const y = y0 + rh - (Number(c.yFromBottom) + Number(c.height)) * scale;
@@ -239,20 +242,29 @@ export function drawElevation2d(canvas, spec, components = []) {
       const x = x0 + (rw - w) / 2;
       ctx.strokeStyle = "#3d4854";
       ctx.strokeRect(x, y, w, h);
-      ctx.fillStyle = "rgba(196,120,58,0.25)";
+      ctx.fillStyle = c._dragging ? "rgba(212,137,74,0.45)" : "rgba(196,120,58,0.25)";
       ctx.fillRect(x, y, w, h);
       ctx.fillStyle = "#9aa5b1";
       ctx.font = "10px IBM Plex Mono, monospace";
       ctx.fillText(`${c.width}×${c.height}`, x + 4, y + 12);
+      hits.push({ id: c.id, type: "drawer", x, y, w, h });
     }
     if (c.type === "partition") {
       const x = x0 + Number(c.xFromLeft) * scale;
-      const th = Math.max(2, Number(c.thickness) * scale);
-      ctx.fillStyle = finish.color;
+      const th = Math.max(4, Number(c.thickness) * scale);
+      ctx.fillStyle = c._dragging ? "#d4894a" : finish.color;
       ctx.fillRect(x - th / 2, y0 + inset, th, rh - inset * 2);
       ctx.fillStyle = "#e8ecef";
       ctx.font = "10px IBM Plex Mono, monospace";
       ctx.fillText(`${c.xFromLeft}`, x - 8, y0 - 8);
+      hits.push({
+        id: c.id,
+        type: "partition",
+        x: x - th / 2 - 6,
+        y: y0 + inset,
+        w: th + 12,
+        h: rh - inset * 2,
+      });
     }
   }
 
@@ -278,7 +290,7 @@ export function drawElevation2d(canvas, spec, components = []) {
   ctx.fillStyle = "#9aa5b1";
   ctx.font = "12px IBM Plex Mono, monospace";
   ctx.textAlign = "center";
-  ctx.fillText(`${W} ${spec.unit || "mm"}`, x0 + rw / 2, y0 + rh + 22);
+  ctx.fillText(`${W} ${spec.unit || "mm"} · drag shelves/drawers`, x0 + rw / 2, y0 + rh + 22);
   ctx.save();
   ctx.translate(x0 - 20, y0 + rh / 2);
   ctx.rotate(-Math.PI / 2);
@@ -286,7 +298,88 @@ export function drawElevation2d(canvas, spec, components = []) {
   ctx.restore();
   ctx.textAlign = "left";
 
-  return { x0, y0, scale, rw, rh };
+  return { x0, y0, scale, rw, rh, W, H, hits };
+}
+
+/**
+ * Attach pointer drag handlers to move shelves (vertical), drawers (vertical), partitions (horizontal).
+ * @returns {() => void} dispose
+ */
+export function bindDesign2dDrag(canvas, getState, onChange) {
+  if (!canvas) return () => {};
+  let drag = null;
+
+  const pos = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  };
+
+  const onDown = (e) => {
+    const { layout, components } = getState();
+    if (!layout?.hits) return;
+    const p = pos(e);
+    const hit = [...layout.hits].reverse().find(
+      (h) => p.x >= h.x && p.x <= h.x + h.w && p.y >= h.y && p.y <= h.y + h.h
+    );
+    if (!hit) return;
+    const comp = components.find((c) => c.id === hit.id);
+    if (!comp) return;
+    drag = { id: hit.id, type: hit.type, startY: p.y, startX: p.x, origin: { ...comp } };
+    comp._dragging = true;
+    canvas.setPointerCapture?.(e.pointerId);
+    onChange(components, false);
+    e.preventDefault();
+  };
+
+  const onMove = (e) => {
+    if (!drag) return;
+    const { layout, components } = getState();
+    if (!layout) return;
+    const p = pos(e);
+    const comp = components.find((c) => c.id === drag.id);
+    if (!comp) return;
+    if (drag.type === "shelf" || drag.type === "drawer") {
+      const dy = (drag.startY - p.y) / layout.scale;
+      let yFromBottom = Number(drag.origin.yFromBottom) + dy;
+      yFromBottom = Math.max(20, Math.min(layout.H - 40, yFromBottom));
+      comp.yFromBottom = Math.round(yFromBottom);
+    }
+    if (drag.type === "partition") {
+      const dx = (p.x - drag.startX) / layout.scale;
+      let xFromLeft = Number(drag.origin.xFromLeft) + dx;
+      xFromLeft = Math.max(40, Math.min(layout.W - 40, xFromLeft));
+      comp.xFromLeft = Math.round(xFromLeft);
+    }
+    onChange(components, false);
+  };
+
+  const onUp = (e) => {
+    if (!drag) return;
+    const { components } = getState();
+    const comp = components.find((c) => c.id === drag.id);
+    if (comp) delete comp._dragging;
+    drag = null;
+    onChange(components, true);
+    try {
+      canvas.releasePointerCapture?.(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  canvas.addEventListener("pointerdown", onDown);
+  canvas.addEventListener("pointermove", onMove);
+  canvas.addEventListener("pointerup", onUp);
+  canvas.addEventListener("pointercancel", onUp);
+  canvas.style.touchAction = "none";
+  canvas.style.cursor = "grab";
+
+  return () => {
+    canvas.removeEventListener("pointerdown", onDown);
+    canvas.removeEventListener("pointermove", onMove);
+    canvas.removeEventListener("pointerup", onUp);
+    canvas.removeEventListener("pointercancel", onUp);
+  };
 }
 
 export function canvasToDataUrl(canvas) {

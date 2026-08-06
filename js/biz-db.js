@@ -4,7 +4,7 @@
  */
 
 const DB_NAME = "ma-furniture-biz";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 const STORES = {
   users: "users",
@@ -19,6 +19,7 @@ const STORES = {
   designRequests: "design_requests",
   offers: "offers",
   pendingLogins: "pending_logins",
+  b2bProfiles: "b2b_profiles",
   settings: "settings",
 };
 
@@ -69,6 +70,10 @@ function openDb() {
         if (key === "pendingLogins") {
           store.createIndex("status", "status", { unique: false });
           store.createIndex("email", "email", { unique: false });
+        }
+        if (key === "b2bProfiles") {
+          store.createIndex("userId", "userId", { unique: false });
+          store.createIndex("company", "company", { unique: false });
         }
       }
     };
@@ -711,6 +716,61 @@ export async function saveOffer(input) {
     updatedAt: now,
   };
   return put(STORES.offers, record);
+}
+
+/* ---------- B2B dealer access profiles ---------- */
+
+/**
+ * @typedef {{
+ *  id: string, userId: string, customerId: string, company: string,
+ *  discountPct: number, creditLimit: number, creditUsed: number,
+ *  catalogProductSkus: string[], canViewPrices: boolean, canPlaceOrders: boolean,
+ *  canViewOffers: boolean, canUseDesignStudio: boolean, notes: string
+ * }} B2bProfile
+ */
+
+export async function listB2bProfiles() {
+  return (await getAll(STORES.b2bProfiles)).sort((a, b) =>
+    String(a.company || "").localeCompare(String(b.company || ""))
+  );
+}
+
+export async function getB2bProfileByUserId(userId) {
+  const rows = await getAll(STORES.b2bProfiles);
+  return rows.find((p) => p.userId === userId) || null;
+}
+
+export async function getB2bProfile(id) {
+  return getById(STORES.b2bProfiles, id);
+}
+
+export async function saveB2bProfile(input) {
+  const now = nowIso();
+  const existing = input.id ? await getById(STORES.b2bProfiles, input.id) : null;
+  const skus = Array.isArray(input.catalogProductSkus)
+    ? input.catalogProductSkus.map((s) => String(s).trim().toUpperCase()).filter(Boolean)
+    : String(input.catalogProductSkusText || "")
+        .split(/[\n,]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+  const record = {
+    id: existing?.id || uid("b2b"),
+    userId: input.userId || existing?.userId || "",
+    customerId: input.customerId || existing?.customerId || "",
+    company: String(input.company || "").trim(),
+    discountPct: Number(input.discountPct) || 0,
+    creditLimit: Number(input.creditLimit) || 0,
+    creditUsed: Number(input.creditUsed ?? existing?.creditUsed) || 0,
+    catalogProductSkus: skus,
+    canViewPrices: input.canViewPrices !== false && input.canViewPrices !== "false",
+    canPlaceOrders: input.canPlaceOrders !== false && input.canPlaceOrders !== "false",
+    canViewOffers: input.canViewOffers !== false && input.canViewOffers !== "false",
+    canUseDesignStudio: input.canUseDesignStudio !== false && input.canUseDesignStudio !== "false",
+    notes: String(input.notes || "").trim(),
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+  return put(STORES.b2bProfiles, record);
 }
 
 export { uid };

@@ -16,8 +16,11 @@ import {
   getBizSetting,
   setBizSetting,
   saveCustomer,
+  saveB2bProfile,
+  getB2bProfileByUserId,
   uid,
 } from "./biz-db.js";
+import { notifyAdminStaffLogin, getEmailNotifyConfig, saveEmailNotifyConfig } from "./notify-email.js";
 
 const SESSION_KEY = "ma_auth_session";
 const PENDING_STAFF_KEY = "ma_pending_staff_login";
@@ -189,6 +192,8 @@ export async function bootstrapMainAdmin({ email, name, password, masterPassword
     customerId: null,
     approvedAt: new Date().toISOString(),
   });
+  const cfg = await getEmailNotifyConfig();
+  await saveEmailNotifyConfig({ ...cfg, adminEmail: admin.email });
   return createSession(admin, { persist: true });
 }
 
@@ -220,7 +225,7 @@ export async function registerB2bDealer({ email, password, name, company, phone,
   });
   const salt = randomToken().slice(0, 16);
   const passwordHash = await hashPassword(password, salt);
-  await saveUser({
+  const user = await saveUser({
     id: existing?.id || uid("user"),
     email: String(email).trim().toLowerCase(),
     name: String(name || company).trim(),
@@ -231,6 +236,20 @@ export async function registerB2bDealer({ email, password, name, company, phone,
     customerType: "b2b",
     customerId: customer.id,
     company: String(company || "").trim(),
+  });
+  // Default dealer profile (admin customizes after approval — e.g. Redwood Furniture)
+  await saveB2bProfile({
+    userId: user.id,
+    customerId: customer.id,
+    company: company || name,
+    discountPct: 0,
+    creditLimit: 0,
+    catalogProductSkus: [],
+    canViewPrices: true,
+    canPlaceOrders: false,
+    canViewOffers: true,
+    canUseDesignStudio: true,
+    notes: "Awaiting tailored access setup by Main Admin",
   });
   return { status: "pending", message: "Registration submitted. A Main Admin must approve before you can sign in." };
 }
@@ -336,10 +355,11 @@ export async function login(email, password, flow = "staff") {
     return { needsMaster: true, userId: user.id, email: user.email };
   }
 
-  // Staff — require one-time admin OTP approval
+  // Staff — email OTP / approval link to Main Admin
   if (role === "staff") {
     const otp = randomOtp();
     const otpHash = await sha256(otp);
+    const approvalToken = randomToken();
     const pending = await savePendingLogin({
       id: uid("plog"),
       userId: user.id,
@@ -347,11 +367,26 @@ export async function login(email, password, flow = "staff") {
       name: user.name,
       role: "staff",
       otpHash,
+      approvalToken,
       status: "awaiting_admin",
       createdAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
     });
-    // OTP is only revealed to Main Admin after master-password approval
+    // Keep plain OTP only for email dispatch (cleared after send attempt storage)
+    await setBizSetting(`staff_otp_mail:${pending.id}`, { otp, expiresAt: pending.expiresAt });
+
+    const approveUrl = `${window.location.origin}${window.location.pathname}?staffApprove=${pending.id}&token=${approvalToken}`;
+    const cfg = await getEmailNotifyConfig();
+    const mail = await notifyAdminStaffLogin({
+      adminEmail: cfg.adminEmail,
+      staffName: user.name,
+      staffEmail: user.email,
+      otp,
+      approveUrl,
+      expiresAt: pending.expiresAt,
+    });
+    await setBizSetting(`staff_otp_mail:${pending.id}`, null);
+
     sessionStorage.setItem(
       PENDING_STAFF_KEY,
       JSON.stringify({ pendingId: pending.id, email: user.email })
@@ -359,12 +394,24 @@ export async function login(email, password, flow = "staff") {
     return {
       needsOtp: true,
       pendingId: pending.id,
-      message: "Awaiting Main Admin one-time approval. Ask admin to approve your login, then enter the OTP.",
+      message: mail.sent
+        ? `Approval request emailed to Main Admin (${mail.method}). Wait for approval, then click Continue.`
+        : `Admin notification not fully sent (${mail.detail || mail.method}). Admin can still approve in Ops → Security.`,
     };
   }
 
   // B2B / B2C approved credential login
   const session = await createSession(user, { persist: role === "b2c" || role === "b2b" });
+  if (role === "b2b") {
+    const profile = await getB2bProfileByUserId(user.id);
+    session.b2bProfile = profile;
+    // refresh stored session with profile
+    const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+    if (raw) {
+      const store = localStorage.getItem(SESSION_KEY) ? localStorage : sessionStorage;
+      store.setItem(SESSION_KEY, JSON.stringify(session));
+    }
+  }
   return { session };
 }
 
@@ -424,15 +471,26 @@ export async function peekB2cOtp(pendingId) {
 export async function verifyOtpLogin(pendingId, otp) {
   const pending = await getPendingLogin(pendingId);
   if (!pending) throw new Error("Login request not found.");
-  if (pending.status === "consumed") throw new Error("OTP already used.");
+  if (pending.status === "consumed") throw new Error("Already used.");
   if (new Date(pending.expiresAt).getTime() < Date.now()) {
-    throw new Error("OTP expired. Sign in again.");
+    throw new Error("Request expired. Sign in again.");
   }
+
+  // Staff: after admin email-approve, status is approved — no OTP needed from staff
+  if (pending.role === "staff" && pending.status === "approved") {
+    const users = await listUsers();
+    const user = users.find((u) => u.id === pending.userId);
+    if (!user) throw new Error("User not found.");
+    pending.status = "consumed";
+    await savePendingLogin(pending);
+    return createSession(user, { persist: false });
+  }
+
   if (pending.status === "awaiting_admin") {
     throw new Error("Main Admin has not approved this staff login yet.");
   }
-  if (pending.status !== "otp_ready" && pending.status !== "otp_sent") {
-    throw new Error("OTP is not ready.");
+  if (pending.status !== "otp_ready" && pending.status !== "otp_sent" && pending.status !== "approved") {
+    throw new Error("Login is not ready.");
   }
   const otpHash = await sha256(String(otp).trim());
   if (otpHash !== pending.otpHash) throw new Error("Invalid OTP.");
@@ -449,21 +507,53 @@ export async function verifyOtpLogin(pendingId, otp) {
   return createSession(user, { persist });
 }
 
+/** Staff clicks Continue after admin email approval */
+export async function completeStaffLoginIfApproved(pendingId) {
+  const pending = await getPendingLogin(pendingId);
+  if (!pending) throw new Error("Login request not found.");
+  if (pending.status !== "approved" && pending.status !== "otp_ready") {
+    throw new Error("Still waiting for Main Admin approval.");
+  }
+  const users = await listUsers();
+  const user = users.find((u) => u.id === pending.userId);
+  if (!user) throw new Error("User not found.");
+  pending.status = "consumed";
+  await savePendingLogin(pending);
+  return createSession(user, { persist: false });
+}
+
 /**
- * Main Admin approves staff login → reveals OTP (shown only in admin UI).
+ * Main Admin approves staff login (Security UI) — OTP from email or master password.
  */
-export async function approveStaffLogin(pendingId, masterPassword) {
-  await verifyMasterPassword(masterPassword);
+export async function approveStaffLogin(pendingId, masterPassword, emailOtp = "") {
   const pending = await getPendingLogin(pendingId);
   if (!pending || pending.role !== "staff") throw new Error("Staff login request not found.");
   if (new Date(pending.expiresAt).getTime() < Date.now()) throw new Error("Request expired.");
 
-  const otp = randomOtp();
-  pending.otpHash = await sha256(otp);
-  pending.status = "otp_ready";
+  if (emailOtp) {
+    const otpHash = await sha256(String(emailOtp).trim());
+    if (otpHash !== pending.otpHash) throw new Error("Invalid email OTP.");
+  } else {
+    await verifyMasterPassword(masterPassword);
+  }
+
+  pending.status = "approved";
   pending.approvedAt = new Date().toISOString();
   await savePendingLogin(pending);
-  return { pendingId, otp, email: pending.email, name: pending.name };
+  return { pendingId, email: pending.email, name: pending.name, status: "approved" };
+}
+
+/** One-click email approval link */
+export async function approveStaffLoginByToken(pendingId, token) {
+  const pending = await getPendingLogin(pendingId);
+  if (!pending || pending.role !== "staff") throw new Error("Staff login request not found.");
+  if (new Date(pending.expiresAt).getTime() < Date.now()) throw new Error("Approval link expired.");
+  if (!token || token !== pending.approvalToken) throw new Error("Invalid approval token.");
+  pending.status = "approved";
+  pending.approvedAt = new Date().toISOString();
+  pending.approvedVia = "email_link";
+  await savePendingLogin(pending);
+  return { pendingId, email: pending.email, name: pending.name };
 }
 
 export async function approveB2bUser(userId, masterPassword) {
@@ -474,7 +564,18 @@ export async function approveB2bUser(userId, masterPassword) {
   user.status = "approved";
   user.approvedAt = new Date().toISOString();
   await saveUser(user);
-  return user;
+  let profile = await getB2bProfileByUserId(user.id);
+  if (!profile) {
+    profile = await saveB2bProfile({
+      userId: user.id,
+      customerId: user.customerId,
+      company: user.company || user.name,
+      discountPct: 12,
+      creditLimit: 200000,
+      canPlaceOrders: true,
+    });
+  }
+  return { user, profile };
 }
 
 export async function rejectB2bUser(userId, masterPassword) {
@@ -497,13 +598,14 @@ export async function logout() {
 
 export function canAccessView(session, view) {
   if (!session) return false;
-  // B2C: strictly portal + design (offers & design tools)
   if (session.role === "b2c") {
     return view === "portal" || view === "design";
   }
-  // B2B: portal + design only — never staff controls / B2C-only admin ops
   if (session.role === "b2b") {
-    return view === "portal" || view === "design";
+    if (view === "design") {
+      return session.b2bProfile?.canUseDesignStudio !== false;
+    }
+    return view === "portal";
   }
   return roleMeta(session.role).nav.includes(view);
 }

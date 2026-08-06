@@ -1529,3 +1529,13 @@ button {
   flex-direction: row;
   flex-wrap: wrap;
 }
+
+#design-price-card .stat-value {
+  font-size: 1.35rem;
+  color: var(--accent);
+  margin: 0.35rem 0;
+}
+
+#design-2d {
+  cursor: grab;
+}

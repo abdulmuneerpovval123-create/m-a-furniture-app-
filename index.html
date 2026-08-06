@@ -70,6 +70,7 @@
           </label>
           <input type="hidden" name="pendingId" value="" />
           <button type="submit" class="btn btn-primary btn-block mt" id="auth-submit-btn">Sign in</button>
+          <button type="button" class="btn btn-block mt" id="btn-staff-continue" hidden>Continue after admin approval</button>
         </form>
 
         <div class="auth-secondary mt">
@@ -224,6 +225,8 @@
             <button type="button" class="master-tab" data-ops-tab="inventory">Sheet racks</button>
             <button type="button" class="master-tab" data-ops-tab="waste">Waste</button>
             <button type="button" class="master-tab" data-ops-tab="orders">Prod. orders</button>
+            <button type="button" class="master-tab" data-ops-tab="pricing" id="ops-pricing-tab">Pricing</button>
+            <button type="button" class="master-tab" data-ops-tab="b2b" id="ops-b2b-tab">B2B access</button>
             <button type="button" class="master-tab" data-ops-tab="security" id="ops-security-tab">Security</button>
           </div>
 
@@ -259,13 +262,15 @@
             <h2 class="section-title">Quotation</h2>
             <form id="quote-form" class="biz-form">
               <label class="field"><span>Customer</span><select name="customerId" id="quote-customer" required></select></label>
-              <label class="field mt"><span>Line description</span><input name="lineDesc" value="Custom furniture package" required /></label>
+              <label class="field mt"><span>Line description</span><input name="lineDesc" id="quote-line-desc" value="Custom furniture package" required /></label>
+              <p class="hint">Rate auto-fills from Pricing Engine when you use Design Studio dims, or click Auto-price.</p>
               <div class="field-row mt">
                 <label class="field"><span>Qty</span><input type="number" name="lineQty" value="1" min="1" /></label>
-                <label class="field"><span>Rate ₹</span><input type="number" name="lineRate" value="85000" min="0" /></label>
+                <label class="field"><span>Rate ₹</span><input type="number" name="lineRate" id="quote-line-rate" value="85000" min="0" /></label>
               </div>
+              <button type="button" id="quote-auto-price" class="btn btn-block mt">Auto-price from Design Studio</button>
               <div class="field-row mt">
-                <label class="field"><span>B2B discount %</span><input type="number" name="discountPct" value="12" min="0" /></label>
+                <label class="field"><span>B2B discount %</span><input type="number" name="discountPct" id="quote-discount" value="0" min="0" /></label>
                 <label class="field"><span>Tax %</span><input type="number" name="taxPct" value="18" min="0" /></label>
               </div>
               <label class="field mt"><span>Valid until</span><input type="date" name="validUntil" /></label>
@@ -315,12 +320,93 @@
             <p class="hint">From Design Studio — includes interior measurements, hardware, 2D/3D snapshots.</p>
           </div>
 
+          <div data-ops-pane="pricing" hidden>
+            <h2 class="section-title">Master pricing</h2>
+            <p class="hint">Baseline + dimension bands + finishes + hardware. Saved rules power Design Studio &amp; quotations.</p>
+            <form id="pricing-form" class="biz-form">
+              <label class="field"><span>Base price ₹</span><input type="number" name="basePrice" id="price-base" required /></label>
+              <label class="field mt"><span>Rule unit</span>
+                <select name="unit" id="price-unit"><option value="mm">mm</option><option value="in">inches</option></select>
+              </label>
+              <label class="field mt"><span>Height bands (min,max,add) one per line</span>
+                <textarea name="heightBandsText" id="price-height-bands" rows="4" placeholder="1778,2032,0&#10;2032,2134,800"></textarea>
+              </label>
+              <label class="field mt"><span>Width bands</span>
+                <textarea name="widthBandsText" id="price-width-bands" rows="3"></textarea>
+              </label>
+              <label class="field mt"><span>Depth bands</span>
+                <textarea name="depthBandsText" id="price-depth-bands" rows="3"></textarea>
+              </label>
+              <label class="field mt"><span>Finishes (id,label,add)</span>
+                <textarea name="finishesText" id="price-finishes" rows="4"></textarea>
+              </label>
+              <label class="field mt"><span>Handles (id,label,add)</span>
+                <textarea name="handlesText" id="price-handles" rows="3"></textarea>
+              </label>
+              <label class="field mt"><span>Hinges (id,label,add)</span>
+                <textarea name="hingesText" id="price-hinges" rows="3"></textarea>
+              </label>
+              <label class="field mt"><span>Soft-close package ₹</span><input type="number" name="softCloseAdd" id="price-softclose" /></label>
+              <label class="field mt"><span>Drawer systems (id,label,add)</span>
+                <textarea name="drawersText" id="price-drawers" rows="3"></textarea>
+              </label>
+              <button type="submit" class="btn btn-primary btn-block mt">Save pricing rules</button>
+            </form>
+          </div>
+
+          <div data-ops-pane="b2b" hidden>
+            <h2 class="section-title">B2B dealer access</h2>
+            <p class="hint">Example: Redwood Furniture — custom login, discount, catalog SKUs, credit limit, permissions.</p>
+            <form id="b2b-profile-form" class="biz-form">
+              <input type="hidden" name="id" value="" />
+              <label class="field"><span>Dealer user</span><select name="userId" id="b2b-user-select" required></select></label>
+              <label class="field mt"><span>Company name</span><input name="company" placeholder="Redwood Furniture" required /></label>
+              <div class="field-row mt">
+                <label class="field"><span>Discount %</span><input type="number" name="discountPct" value="12" min="0" max="50" /></label>
+                <label class="field"><span>Credit limit ₹</span><input type="number" name="creditLimit" value="200000" min="0" /></label>
+              </div>
+              <label class="field mt"><span>Visible catalog SKUs (comma/newline)</span>
+                <textarea name="catalogProductSkusText" rows="3" placeholder="CAB-900, KIT-BASE-24"></textarea>
+              </label>
+              <label class="checkbox-field mt"><input type="checkbox" name="canViewPrices" checked /><span>Can view prices</span></label>
+              <label class="checkbox-field mt"><input type="checkbox" name="canPlaceOrders" checked /><span>Can place orders</span></label>
+              <label class="checkbox-field mt"><input type="checkbox" name="canViewOffers" checked /><span>Can view offers</span></label>
+              <label class="checkbox-field mt"><input type="checkbox" name="canUseDesignStudio" checked /><span>Design Studio access</span></label>
+              <label class="field mt"><span>Notes</span><textarea name="notes" rows="2"></textarea></label>
+              <button type="submit" class="btn btn-primary btn-block mt">Save dealer profile</button>
+            </form>
+            <h3 class="section-title mt-lg">Set dealer password</h3>
+            <form id="b2b-creds-form" class="biz-form">
+              <label class="field"><span>Dealer email</span><input type="email" name="email" required /></label>
+              <label class="field mt"><span>New password</span><input type="password" name="password" required minlength="8" /></label>
+              <label class="field mt"><span>Master password</span><input type="password" name="masterPassword" required /></label>
+              <button type="submit" class="btn btn-block mt">Assign credentials</button>
+            </form>
+          </div>
+
           <div data-ops-pane="security" hidden>
             <h2 class="section-title">Approvals</h2>
-            <p class="hint">Main Admin only. Master password required for each action.</p>
+            <p class="hint">Staff login emails OTP + approval link to Main Admin. Master password still protects other actions.</p>
             <label class="field mt"><span>Master password</span>
               <input type="password" id="admin-master-password" autocomplete="off" />
             </label>
+            <label class="field mt"><span>Email OTP (from inbox)</span>
+              <input type="text" id="admin-email-otp" inputmode="numeric" maxlength="6" placeholder="Optional — approve with email OTP" />
+            </label>
+            <h3 class="section-title mt-lg">Admin email notifications</h3>
+            <form id="email-notify-form" class="biz-form">
+              <label class="field"><span>Main Admin email</span><input type="email" name="adminEmail" id="notify-admin-email" required /></label>
+              <label class="field mt"><span>Provider</span>
+                <select name="provider" id="notify-provider">
+                  <option value="web3forms">Web3Forms (recommended)</option>
+                  <option value="mailto">Mailto draft fallback</option>
+                </select>
+              </label>
+              <label class="field mt"><span>Web3Forms access key</span>
+                <input name="web3formsAccessKey" id="notify-web3-key" placeholder="From web3forms.com" />
+              </label>
+              <button type="submit" class="btn btn-block mt">Save email settings</button>
+            </form>
             <h3 class="section-title mt-lg">Create staff account</h3>
             <form id="staff-create-form" class="biz-form">
               <label class="field"><span>Name</span><input name="name" required /></label>
@@ -366,6 +452,17 @@
           </div>
           <div data-ops-pane="orders" hidden>
             <div id="prod-order-list" class="biz-list"></div>
+          </div>
+          <div data-ops-pane="pricing" hidden>
+            <h2 class="section-title">Live price preview</h2>
+            <div id="pricing-preview" class="biz-card">
+              <p class="muted">Open Design Studio or adjust rules, then refresh.</p>
+            </div>
+            <button type="button" id="pricing-preview-btn" class="btn mt">Preview from Design Studio</button>
+          </div>
+          <div data-ops-pane="b2b" hidden>
+            <h2 class="section-title">Dealer profiles</h2>
+            <div id="b2b-profile-list" class="biz-list"></div>
           </div>
           <div data-ops-pane="security" hidden>
             <h2 class="section-title">B2B pending approval</h2>
@@ -416,6 +513,11 @@
           <button type="button" id="des-toggle-doors" class="btn btn-block mt">Open / close doors</button>
           <button type="button" id="des-to-planner" class="btn btn-block mt">Send panels to Cut Planner</button>
           <button type="button" id="des-create-po" class="btn btn-primary btn-block mt">Create production order</button>
+          <div id="design-price-card" class="biz-card mt">
+            <strong>Live price</strong>
+            <div id="design-price-total" class="stat-value">—</div>
+            <div id="design-price-breakdown" class="muted"></div>
+          </div>
           <h3 class="section-title mt-lg">Interior measurements</h3>
           <div id="design-measurements"></div>
           <h3 class="section-title mt-lg">Panel list</h3>

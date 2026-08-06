@@ -28,6 +28,11 @@ import {
   createProductionOrder,
   saveDesign,
   listDesigns,
+  listUsers,
+  listB2bProfiles,
+  saveB2bProfile,
+  findUserByEmail,
+  saveUser,
 } from "./biz-db.js";
 import {
   getSession,
@@ -37,6 +42,8 @@ import {
   rejectB2bUser,
   approveStaffLogin,
   registerStaffRequest,
+  hashPassword,
+  verifyMasterPassword,
 } from "./auth-rbac.js";
 import {
   handleTypes,
@@ -48,8 +55,17 @@ import {
   newComponent,
   computeInteriorMeasurements,
   hardwareSpec,
+  bindDesign2dDrag,
 } from "./designer.js";
 import { mountCabinet3d, disposeCabinet3d } from "./design-3d.js";
+import {
+  getPricingRules,
+  savePricingRules,
+  calculateFurniturePrice,
+  formatInr,
+  defaultPricingRules,
+} from "./pricing-engine.js";
+import { getEmailNotifyConfig, saveEmailNotifyConfig } from "./notify-email.js";
 
 /** @type {(msg: string) => void} */
 let toast = (m) => console.log(m);
@@ -62,6 +78,9 @@ let portalTab = "offers";
 let designComponents = [];
 /** @type {ReturnType<typeof mountCabinet3d> | null} */
 let design3dApi = null;
+/** @type {ReturnType<typeof drawElevation2d>} */
+let design2dLayout = null;
+let disposeDesignDrag = null;
 
 export function initBizUi(opts = {}) {
   toast = opts.onToast || toast;
@@ -86,6 +105,8 @@ export async function showOpsView(tab = opsTab) {
   if (tab === "inventory") await renderInventory();
   if (tab === "waste") await renderWaste();
   if (tab === "orders") await renderOrders();
+  if (tab === "pricing") await renderPricing();
+  if (tab === "b2b") await renderB2bAccess();
   if (tab === "security") await renderSecurity();
 }
 
@@ -264,6 +285,254 @@ function bindForms() {
     } catch (err) {
       toast(err.message || "Staff create failed.");
     }
+  });
+
+  document.getElementById("email-notify-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await saveEmailNotifyConfig({
+        adminEmail: fd.get("adminEmail"),
+        provider: fd.get("provider"),
+        web3formsAccessKey: fd.get("web3formsAccessKey"),
+      });
+      toast("Email notification settings saved.");
+    } catch (err) {
+      toast(err.message || "Save failed.");
+    }
+  });
+
+  document.getElementById("pricing-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const rules = formToPricingRules(e.target);
+      await savePricingRules(rules);
+      toast("Pricing rules saved.");
+      renderPricingPreview();
+    } catch (err) {
+      toast(err.message || "Pricing save failed.");
+    }
+  });
+
+  document.getElementById("pricing-preview-btn")?.addEventListener("click", () => renderPricingPreview());
+
+  document.getElementById("quote-auto-price")?.addEventListener("click", async () => {
+    try {
+      const price = await priceFromDesignStudio();
+      const rate = document.getElementById("quote-line-rate");
+      if (rate) rate.value = String(price.total);
+      toast(`Auto-priced ${formatInr(price.total)}`);
+    } catch (err) {
+      toast(err.message || "Auto-price failed.");
+    }
+  });
+
+  document.getElementById("quote-customer")?.addEventListener("change", async (e) => {
+    const id = e.target.value;
+    const customers = await listCustomers();
+    const c = customers.find((x) => x.id === id);
+    const disc = document.getElementById("quote-discount");
+    if (!disc || !c) return;
+    if (c.type === "b2b") {
+      const profiles = await listB2bProfiles();
+      const p = profiles.find((x) => x.customerId === c.id);
+      disc.value = String(p?.discountPct ?? 12);
+    } else {
+      disc.value = "0";
+    }
+  });
+
+  document.getElementById("b2b-profile-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      const users = await listUsers();
+      const u = users.find((x) => x.id === fd.get("userId"));
+      await saveB2bProfile({
+        id: fd.get("id") || undefined,
+        userId: fd.get("userId"),
+        customerId: u?.customerId || "",
+        company: fd.get("company"),
+        discountPct: fd.get("discountPct"),
+        creditLimit: fd.get("creditLimit"),
+        catalogProductSkusText: fd.get("catalogProductSkusText"),
+        canViewPrices: fd.get("canViewPrices") === "on",
+        canPlaceOrders: fd.get("canPlaceOrders") === "on",
+        canViewOffers: fd.get("canViewOffers") === "on",
+        canUseDesignStudio: fd.get("canUseDesignStudio") === "on",
+        notes: fd.get("notes"),
+      });
+      toast("B2B dealer profile saved.");
+      e.target.reset();
+      renderB2bAccess();
+    } catch (err) {
+      toast(err.message || "Profile save failed.");
+    }
+  });
+
+  document.getElementById("b2b-creds-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await verifyMasterPassword(String(fd.get("masterPassword")));
+      const user = await findUserByEmail(fd.get("email"));
+      if (!user || user.role !== "b2b") throw new Error("B2B user not found for that email.");
+      const salt = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+      const passwordHash = await hashPassword(String(fd.get("password")), salt);
+      await saveUser({ ...user, salt, passwordHash, status: "approved" });
+      toast("Dealer credentials updated.");
+      e.target.reset();
+    } catch (err) {
+      toast(err.message || "Credential update failed.");
+    }
+  });
+}
+
+function parseBands(text) {
+  return String(text || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [min, max, add, ...rest] = line.split(",").map((s) => s.trim());
+      return { min: Number(min), max: Number(max), add: Number(add) || 0, label: rest.join(",") || undefined };
+    })
+    .filter((b) => Number.isFinite(b.min) && Number.isFinite(b.max));
+}
+
+function parseAddons(text) {
+  return String(text || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [id, label, add] = line.split(",").map((s) => s.trim());
+      return { id, label: label || id, add: Number(add) || 0 };
+    })
+    .filter((r) => r.id);
+}
+
+function bandsToText(bands) {
+  return (bands || []).map((b) => `${b.min},${b.max},${b.add}${b.label ? `,${b.label}` : ""}`).join("\n");
+}
+
+function addonsToText(rows) {
+  return (rows || []).map((r) => `${r.id},${r.label},${r.add}`).join("\n");
+}
+
+function formToPricingRules(form) {
+  const fd = new FormData(form);
+  return {
+    basePrice: Number(fd.get("basePrice")) || 0,
+    unit: fd.get("unit") || "mm",
+    heightBands: parseBands(fd.get("heightBandsText")),
+    widthBands: parseBands(fd.get("widthBandsText")),
+    depthBands: parseBands(fd.get("depthBandsText")),
+    finishes: parseAddons(fd.get("finishesText")),
+    handles: parseAddons(fd.get("handlesText")),
+    hinges: parseAddons(fd.get("hingesText")),
+    softCloseAdd: Number(fd.get("softCloseAdd")) || 0,
+    drawerSystems: parseAddons(fd.get("drawersText")),
+  };
+}
+
+async function priceFromDesignStudio(extra = {}) {
+  const spec = readDesignSpec();
+  const session = getSession();
+  const drawerCount = designComponents.filter((c) => c.type === "drawer").length;
+  let discountPct = Number(extra.discountPct) || 0;
+  if (session?.role === "b2b" && session.b2bProfile) {
+    discountPct = Number(session.b2bProfile.discountPct) || 0;
+  }
+  const rules = await getPricingRules();
+  return calculateFurniturePrice(
+    {
+      ...spec,
+      drawerCount,
+      softClose: spec.hingeType === "softclose",
+      drawerSystem: drawerCount ? "softclose" : "standard",
+      discountPct,
+    },
+    rules
+  );
+}
+
+async function renderPricing() {
+  const rules = await getPricingRules();
+  const set = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = val;
+  };
+  set("price-base", rules.basePrice);
+  set("price-unit", rules.unit);
+  set("price-height-bands", bandsToText(rules.heightBands));
+  set("price-width-bands", bandsToText(rules.widthBands));
+  set("price-depth-bands", bandsToText(rules.depthBands));
+  set("price-finishes", addonsToText(rules.finishes));
+  set("price-handles", addonsToText(rules.handles));
+  set("price-hinges", addonsToText(rules.hinges));
+  set("price-softclose", rules.softCloseAdd);
+  set("price-drawers", addonsToText(rules.drawerSystems));
+  await renderPricingPreview();
+}
+
+async function renderPricingPreview() {
+  const el = document.getElementById("pricing-preview");
+  if (!el) return;
+  try {
+    const price = await priceFromDesignStudio();
+    el.innerHTML = `<p><strong>${formatInr(price.total)}</strong></p>
+      ${price.breakdown.map((b) => `<div class="biz-row">${escapeHtml(b.label)}: ${formatInr(b.amount)}</div>`).join("")}`;
+  } catch {
+    el.innerHTML = `<p class="muted">Unable to preview — check Design Studio values.</p>`;
+  }
+}
+
+async function renderB2bAccess() {
+  const users = (await listUsers()).filter((u) => u.role === "b2b");
+  const sel = document.getElementById("b2b-user-select");
+  if (sel) {
+    sel.innerHTML =
+      `<option value="">Select dealer user</option>` +
+      users
+        .map((u) => `<option value="${u.id}">${escapeHtml(u.name)} (${escapeHtml(u.email)}) · ${u.status}</option>`)
+        .join("");
+  }
+  const list = document.getElementById("b2b-profile-list");
+  if (!list) return;
+  const profiles = await listB2bProfiles();
+  list.innerHTML = profiles.length
+    ? profiles
+        .map(
+          (p) => `<article class="biz-card">
+        <header><strong>${escapeHtml(p.company || "Dealer")}</strong>
+          <span class="pill pill-b2b">${p.discountPct}% off</span></header>
+        <p>Credit ${formatInr(p.creditLimit)} · used ${formatInr(p.creditUsed)}</p>
+        <p class="muted">Catalog: ${(p.catalogProductSkus || []).join(", ") || "(all / unset)"}</p>
+        <p class="muted">Prices:${p.canViewPrices ? "yes" : "no"} · Orders:${p.canPlaceOrders ? "yes" : "no"} · Design:${p.canUseDesignStudio ? "yes" : "no"}</p>
+        <button type="button" class="btn btn-sm mt" data-b2b-edit="${p.id}">Edit</button>
+      </article>`
+        )
+        .join("")
+    : `<p class="muted">No dealer profiles yet. Approve a B2B signup, then configure (e.g. Redwood Furniture).</p>`;
+
+  list.querySelectorAll("[data-b2b-edit]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = profiles.find((x) => x.id === btn.dataset.b2bEdit);
+      const form = document.getElementById("b2b-profile-form");
+      if (!p || !form) return;
+      form.id.value = p.id;
+      form.userId.value = p.userId;
+      form.company.value = p.company;
+      form.discountPct.value = p.discountPct;
+      form.creditLimit.value = p.creditLimit;
+      form.catalogProductSkusText.value = (p.catalogProductSkus || []).join("\n");
+      form.canViewPrices.checked = p.canViewPrices !== false;
+      form.canPlaceOrders.checked = p.canPlaceOrders !== false;
+      form.canViewOffers.checked = p.canViewOffers !== false;
+      form.canUseDesignStudio.checked = p.canUseDesignStudio !== false;
+      form.notes.value = p.notes || "";
+    });
   });
 }
 
@@ -613,8 +882,8 @@ async function renderSecurity() {
           <div class="biz-card-actions">
             ${
               p.status === "awaiting_admin"
-                ? `<button type="button" class="btn btn-sm btn-primary" data-staff-approve="${p.id}">Approve &amp; show OTP</button>`
-                : `<span class="muted">OTP already issued — staff must enter it</span>`
+                ? `<button type="button" class="btn btn-sm btn-primary" data-staff-approve="${p.id}">Approve (master or email OTP)</button>`
+                : `<span class="muted">Approved — staff can Continue</span>`
             }
           </div>
         </article>`
@@ -624,13 +893,14 @@ async function renderSecurity() {
     staffEl.querySelectorAll("[data-staff-approve]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const master = document.getElementById("admin-master-password")?.value || "";
+        const emailOtp = document.getElementById("admin-email-otp")?.value || "";
         try {
-          const r = await approveStaffLogin(btn.dataset.staffApprove, master);
+          const r = await approveStaffLogin(btn.dataset.staffApprove, master, emailOtp);
           const out = document.getElementById("last-staff-otp");
           if (out) {
-            out.textContent = `OTP for ${r.email}: ${r.otp} (share securely; expires with the request).`;
+            out.textContent = `Approved ${r.email}. Staff can click Continue on the login screen.`;
           }
-          toast("Staff OTP issued.");
+          toast("Staff login approved.");
           renderSecurity();
         } catch (err) {
           toast(err.message || "Approval failed.");
@@ -638,10 +908,22 @@ async function renderSecurity() {
       });
     });
   }
+  const cfg = await getEmailNotifyConfig();
+  const emailEl = document.getElementById("notify-admin-email");
+  const keyEl = document.getElementById("notify-web3-key");
+  const provEl = document.getElementById("notify-provider");
+  if (emailEl) emailEl.value = cfg.adminEmail || "";
+  if (keyEl) keyEl.value = cfg.web3formsAccessKey || "";
+  if (provEl) provEl.value = cfg.provider || "web3forms";
 }
 
 async function renderPortalOffers() {
   const session = getSession();
+  if (session?.role === "b2b" && session.b2bProfile?.canViewOffers === false) {
+    const el = document.getElementById("portal-offers");
+    if (el) el.innerHTML = `<p class="muted">Offers are disabled for your dealer account. Contact Main Admin.</p>`;
+    return;
+  }
   const audience = session?.role === "b2b" ? "b2b" : session?.role === "b2c" ? "b2c" : "all";
   const offers = await listOffers(audience);
   const el = document.getElementById("portal-offers");
@@ -766,12 +1048,12 @@ function renderComponentEditor() {
   });
 }
 
-function refreshDesignViews() {
+function refreshDesignViews(full3d = true) {
   const spec = readDesignSpec();
   const c2 = document.getElementById("design-2d");
   const c3 = document.getElementById("design-3d");
-  if (c2) drawElevation2d(c2, spec, designComponents);
-  if (c3) {
+  if (c2) design2dLayout = drawElevation2d(c2, spec, designComponents);
+  if (full3d && c3) {
     design3dApi?.dispose?.();
     design3dApi = mountCabinet3d(c3, spec, designComponents);
   }
@@ -788,6 +1070,25 @@ function refreshDesignViews() {
     meas.innerHTML = rows
       .map((m) => `<div class="biz-row">${escapeHtml(m.name)}: <strong>${escapeHtml(String(m.value))}</strong> ${escapeHtml(m.unit || "")}</div>`)
       .join("");
+  }
+  updateDesignPrice();
+}
+
+async function updateDesignPrice() {
+  const totalEl = document.getElementById("design-price-total");
+  const brEl = document.getElementById("design-price-breakdown");
+  if (!totalEl) return;
+  try {
+    const price = await priceFromDesignStudio();
+    totalEl.textContent = formatInr(price.total);
+    if (brEl) {
+      brEl.innerHTML = price.breakdown
+        .slice(0, 6)
+        .map((b) => `${escapeHtml(b.label)}: ${formatInr(b.amount)}`)
+        .join(" · ");
+    }
+  } catch {
+    totalEl.textContent = "—";
   }
 }
 
@@ -927,7 +1228,20 @@ function bindDesigner() {
   });
 
   renderComponentEditor();
-  setTimeout(refreshDesignViews, 80);
+  setTimeout(() => {
+    refreshDesignViews(true);
+    const canvas = document.getElementById("design-2d");
+    disposeDesignDrag?.();
+    disposeDesignDrag = bindDesign2dDrag(
+      canvas,
+      () => ({ layout: design2dLayout, components: designComponents }),
+      (comps, done) => {
+        designComponents = comps;
+        refreshDesignViews(!!done);
+        if (done) renderComponentEditor();
+      }
+    );
+  }, 80);
   window.addEventListener("resize", () => design3dApi?.resize?.());
 }
 

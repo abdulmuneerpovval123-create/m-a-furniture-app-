@@ -24,6 +24,8 @@ import {
   rejectB2bUser,
   getAdminQueues,
   getPendingStaffLoginHint,
+  completeStaffLoginIfApproved,
+  approveStaffLoginByToken,
 } from "./auth-rbac.js";
 import {
   initBizUi,
@@ -561,6 +563,10 @@ function applyRoleChrome(session) {
   if (quotesTab) quotesTab.hidden = session.role !== "b2b" && !isStaffRole(session.role);
   const secTab = document.getElementById("ops-security-tab");
   if (secTab) secTab.hidden = session.role !== "admin";
+  const pricingTab = document.getElementById("ops-pricing-tab");
+  if (pricingTab) pricingTab.hidden = session.role !== "admin" && session.role !== "staff";
+  const b2bTab = document.getElementById("ops-b2b-tab");
+  if (b2bTab) b2bTab.hidden = session.role !== "admin";
 }
 
 function enterApp(session) {
@@ -755,7 +761,8 @@ function bindAuth() {
 
       if (result.needsOtp) {
         e.target.pendingId.value = result.pendingId;
-        document.getElementById("auth-otp-field").hidden = false;
+        document.getElementById("auth-otp-field").hidden = true;
+        document.getElementById("btn-staff-continue").hidden = false;
         setAuthMessage(result.message);
         return;
       }
@@ -767,6 +774,22 @@ function bindAuth() {
     } catch (err) {
       setAuthMessage(err.message || "Login failed.");
       toast(err.message || "Login failed.");
+    }
+  });
+
+  document.getElementById("btn-staff-continue")?.addEventListener("click", async () => {
+    const form = document.getElementById("auth-form");
+    const pendingId = form?.pendingId?.value || getPendingStaffLoginHint()?.pendingId;
+    if (!pendingId) {
+      setAuthMessage("No pending staff login.");
+      return;
+    }
+    try {
+      const session = await completeStaffLoginIfApproved(pendingId);
+      toast(`Signed in as ${session.name}`);
+      enterApp(session);
+    } catch (err) {
+      setAuthMessage(err.message || "Not approved yet.");
     }
   });
 
@@ -912,6 +935,20 @@ function bind() {
 
   initAuth().then(async (session) => {
     await refreshAuthPanels();
+    // Email approval deep link: ?staffApprove=ID&token=TOKEN
+    const params = new URLSearchParams(window.location.search);
+    const approveId = params.get("staffApprove");
+    const token = params.get("token");
+    if (approveId && token) {
+      try {
+        const r = await approveStaffLoginByToken(approveId, token);
+        setAuthMessage(`Approved staff login for ${r.email}. They can click Continue on their device.`);
+        toast("Staff login approved via email link.");
+        history.replaceState({}, "", window.location.pathname);
+      } catch (err) {
+        setAuthMessage(err.message || "Approval link failed.");
+      }
+    }
     if (session) enterApp(session);
     else showAuth();
   });
